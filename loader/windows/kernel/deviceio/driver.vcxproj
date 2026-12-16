@@ -22,11 +22,13 @@
     <ClCompile Include="comm.c" />
     <ClCompile Include="command.c" />
     <ClCompile Include="driver.c" />
+    <ClCompile Include="function_hook.c" />
     <ClCompile Include="serial.c" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="comm.h" />
     <ClInclude Include="driver.h" />
+    <ClInclude Include="function_hook.h" />
     <ClInclude Include="serial.h" />
   </ItemGroup>
   <ItemGroup>

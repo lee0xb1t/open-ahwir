@@ -11,6 +11,7 @@ DriverEntry(
     UNREFERENCED_PARAMETER(RegistryPath);
 
     NoumenHypervisorInitialize();
+    NoumenFunctionHookInitialize();
 
     status = NoumenLogInitialize();
 
@@ -40,5 +41,6 @@ NoumenEvtDriverUnload(
     UNREFERENCED_PARAMETER(DriverObject);
 
     NoumenCommCleanup();
+    NoumenFunctionHookCleanup();
     NoumenHypervisorCleanup();
 }

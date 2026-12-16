@@ -29,6 +29,9 @@
     <ClCompile Include="driver.c">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="function_hook.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="serial.c">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -38,6 +41,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="driver.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="function_hook.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="serial.h">

@@ -177,13 +177,13 @@ NoumenHandleEptProxyHook(
     RtlZeroMemory(Result, sizeof(*Result));
 
     if (Request->Remove != 0) {
-        status = _NoumenHypervisorEptProxyHookRemove(
+        status = NoumenFunctionHookNtCreateFileProxyRemove(
             Request->VirtualAddress,
             Request->Processor,
             &reply,
             &processor);
     } else {
-        status = _NoumenHypervisorEptProxyHookInstall(
+        status = NoumenFunctionHookNtCreateFileProxyInstall(
             Request->VirtualAddress,
             Request->Processor,
             &reply,
@@ -609,6 +609,12 @@ NoumenHandleStopHypervisor(
 
     *Written = 0;
 
+    //
+    // 先把具体函数 hook（NtCreateFile/proxy）从 hypervisor 摘掉并释放，再进入
+    // common 的通用 hook/SVM/EPT 清理和停核流程，保持原有顺序。
+    //
+    NoumenFunctionHookReleaseAll(TRUE);
+
     return NoumenHypervisorStop();
 }
 
@@ -784,7 +790,7 @@ NoumenHandleResolveNtCreateFile(
         return STATUS_BUFFER_TOO_SMALL;
     }
 
-    status = _NoumenHypervisorResolveNtCreateFile(&address);
+    status = NoumenFunctionHookResolveNtCreateFile(&address);
 
     if (!NT_SUCCESS(status)) {
         return status;
@@ -921,7 +927,7 @@ NoumenHandleHookNtCreateFile(
         maxRecords = request->MaxRecords;
     }
 
-    status = _NoumenHypervisorHookNtCreateFile(
+    status = NoumenFunctionHookNtCreateFile(
         request->Action,
         request->Processor,
         maxRecords,

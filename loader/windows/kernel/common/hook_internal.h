@@ -35,33 +35,11 @@ _NoumenHypervisorSvmHook(
     _Out_opt_ PULONG ActualProcessor
     );
 
-NTSTATUS
-_NoumenHypervisorEptProxyHookInstall(
-    _In_ UINT64 VirtualAddress,
-    _In_ ULONG Processor,
-    _Out_ PUINT64 Reply,
-    _Out_opt_ PULONG ActualProcessor
-    );
-
-NTSTATUS
-_NoumenHypervisorEptProxyHookRemove(
-    _In_ UINT64 VirtualAddress,
-    _In_ ULONG Processor,
-    _Out_ PUINT64 Reply,
-    _Out_opt_ PULONG ActualProcessor
-    );
-
-NTSTATUS
-_NoumenHypervisorResolveNtCreateFile(
-    _Out_ PUINT64 Address
-    );
-
-NTSTATUS
-_NoumenHypervisorHookNtCreateFile(
-    _In_ ULONG Action,
-    _In_ ULONG Processor,
-    _In_ ULONG MaxRecords,
-    _Out_ PNOUMEN_NT_CREATE_FILE_RESPONSE Response,
-    _Out_writes_bytes_opt_(MaxRecords * sizeof(NOUMEN_NT_CREATE_FILE_LOG)) PNOUMEN_NT_CREATE_FILE_LOG Records,
-    _Out_ PULONG RecordCount
+//
+// 让所有已虚拟化 CPU 应用最新一代 hook 状态（HOOK_APPLY）。具体函数 hook
+// 模块（deviceio/function_hook.c）复用该内部同步 helper。
+//
+VOID
+_NoumenHookApplyOnAllProcessors(
+    VOID
     );

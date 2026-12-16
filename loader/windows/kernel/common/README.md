@@ -4,7 +4,7 @@
 
 两个驱动只保留自己的入口和装载方式：
 
-- `deviceio/`：`Driver.c`、`comm.c`、`command.c`、`serial.c`；
+- `deviceio/`：`Driver.c`、`comm.c`、`command.c`、`serial.c`、`function_hook.c/h`；
 - `kdmapper/`：`main.c`、`noumen_data.h`。
 
 其余代码在 common 中维护：
@@ -13,8 +13,8 @@
 common.h / Public.h       公共类型、池标签和 flavor 开关
 command.h                 IOCTL/驱动命令 ABI
 elf.h / elfloader.c/h     ELF 镜像装载
-hook.c/h                  NoumenHook* 按 kind 拆分的公共接口、hook 记录、NtCreateFile hook、EPT proxy
-hook_internal.h           驱动内部使用的 _NoumenHypervisor* 及 NtCreateFile/SVM 入口
+hook.c/h                  NoumenHook* 按 kind 拆分的通用公共接口、通用 EPT/SVM hook 记录
+hook_internal.h           通用 hook 内部入口（_NoumenHypervisorEptHook/SvmHook、CPU 同步）
 hypercall.c/h             hypercall 封装
 hypervisor.c/h            镜像、KernelArgs、HideSelf、日志、处理器选择
 hypervisor_internal.h     hypervisor.c 与 hook.c 共享的内部接口
@@ -87,12 +87,15 @@ Result）都直接写在 `hook.h` 的声明注释中，对应 hypervisor `HOOK_I
 裸 `UINT64` 表示。当前公共函数转发到 VMX/EPT 后端；以后 SVM hook 支持后由
 `hook.c` 内部入口分发，公共函数签名不变。
 
-`hook.h` 只放通用公共函数。后端原始入口和函数专用入口（`_NoumenHypervisorEptHook`、
-`_NoumenHypervisorSvmHook`、`_NoumenHypervisorResolveNtCreateFile`、
-`_NoumenHypervisorHookNtCreateFile`）以下划线标记，声明在 `hook_internal.h`，
-仅供驱动内部命令处理使用，不属于公共 API。NtCreateFile 是驱动内置组合 hook，
-不放在通用 `hook.h` 中；命令 9/13/14 的请求和响应 ABI 没有变化。处理器选择、
-绑核、目标进程锁页、MDL/EPROCESS 生命周期以及 origin/trampoline 的释放规则都在
-`hook.c` 内维护；`hypervisor.c` 只通过 `hypervisor_internal.h` 调用
-`NoumenHookInitialize`、`NoumenHookReleaseAll` 和 `NoumenHookCleanup`。审计基线与
-资源所有权见 [hook.md](hook.md)。
+`hook.h` 只放通用公共函数。后端原始入口（`_NoumenHypervisorEptHook`、
+`_NoumenHypervisorSvmHook`）以下划线标记，声明在 `hook_internal.h`，仅供驱动
+内部命令处理使用，不属于公共 API。NtCreateFile 是具体目标函数的 hook，不在
+common 库或 `hook.h` 中，而是在 deviceio 驱动的
+[function_hook.c/h](../deviceio/function_hook.c) 中实现；deviceio 命令 9 的
+`DETOUR_TRAMPOLINE`（历史 NtCreateFile proxy）、命令 14（SVM NPT 函数 hook）
+和命令 10（解析 NtCreateFile）都走该模块。命令 9/13/14 的请求和响应 ABI
+没有变化。处理器选择、绑核、目标进程锁页、MDL/EPROCESS 生命周期以及
+origin/trampoline 的释放规则由 common/hook.c 与 deviceio/function_hook.c
+分别维护；具体函数 hook 的初始化、Stop 释放和卸载清理由 deviceio 的
+`Driver.c`/`command.c` 调用模块入口完成。审计基线与资源所有权见
+[hook.md](hook.md)。

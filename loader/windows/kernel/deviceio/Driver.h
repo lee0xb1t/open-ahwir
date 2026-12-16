@@ -13,6 +13,7 @@
 #include "hypercall.h"
 #include "hypervisor.h"
 #include "hook_internal.h"
+#include "function_hook.h"
 #include "noumenlog.h"
 #include "serial.h"
 #include "command.h"

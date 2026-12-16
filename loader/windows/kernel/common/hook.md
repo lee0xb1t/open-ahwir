@@ -111,16 +111,22 @@ deviceio/command.c
   `NOUMEN_HOOK_HANDLER` / `NOUMEN_HOOK_TRAMPOLINE` 别名表达内核态虚拟地址。
   公共函数内部统一调用下划线标记的内部后端入口；以后 SVM hook 支持后在内部
   入口补充分发，公共函数签名不变。
-- `hook.h` 只保留通用公共函数；`NtCreateFile` 专用函数和 SVM 原始入口移到
-  `hook_internal.h`，以 `_NoumenHypervisorHookNtCreateFile`、
-  `_NoumenHypervisorResolveNtCreateFile`、`_NoumenHypervisorSvmHook`、
-  `_NoumenHypervisorEptHook` 命名，仅供驱动内部使用。
+- `hook.h` 只保留通用公共函数；SVM/EPT 原始入口以 `_NoumenHypervisorSvmHook`、
+  `_NoumenHypervisorEptHook` 命名，声明在 `hook_internal.h`，仅供驱动内部使用。
+- 具体目标函数 hook 不在 common 库中：deviceio 驱动新增
+  `function_hook.c/h`，实现 NtCreateFile 的 VMX EPT proxy 和 SVM NPT 函数
+  hook（`NoumenFunctionHookNtCreateFile`、
+  `NoumenFunctionHookNtCreateFileProxyInstall/Remove`、
+  `NoumenFunctionHookResolveNtCreateFile`）以及命中日志/trampoline/origin
+  生命周期。deviceio 的 `DriverEntry`/`DriverUnload` 和命令 7（Stop）分别
+  调用模块初始化、清理和释放入口；common/hook.c 不再包含 NtCreateFile 逻辑。
 - `NoumenHookInstallDetourTrampoline` 把调用方提供的 kernel handler 和 origin
   trampoline 页直接传给 hypervisor；命令 9 的历史 `DETOUR_TRAMPOLINE` 仍走
-  驱动内置 NtCreateFile proxy 的内部路径（`_NoumenHypervisorEptProxyHookInstall`/
-  `_NoumenHypervisorEptProxyHookRemove`，由命令 9 handler 显式调用）。命令
-  9/13/14 的请求/响应布局未变。
-- VMX NtCreateFile proxy 的 `NoumenEptProxyHookInstall` 中使用公共接口：先用
+  deviceio 内置 NtCreateFile proxy 的内部路径
+  （`NoumenFunctionHookNtCreateFileProxyInstall/Remove`，由命令 9 handler
+  显式调用）。命令 9/13/14 的请求/响应布局未变。
+- VMX NtCreateFile proxy 的 `NoumenEptProxyHookInstall`（位于
+  `function_hook.c`）中使用公共接口：先用
   `NoumenHookInstallHide`
   隐藏 origin/Trampoline 页，再用 `NoumenHookInstallDetourTrampoline` 安装
   proxy hook。`NoumenNtCreateFileHandler` 作为 Handler 位于驱动正常代码页，
@@ -129,11 +135,22 @@ deviceio/command.c
   `hypervisor.c` 移到 `hook.c`，`hypervisor.c` 只保留初始化、Stop、卸载时的
   生命周期调用；两个文件共享的声明集中在 `hypervisor_internal.h`。
 - EPT/SVM 锁页记录共用 `NOUMEN_HOOK_PAGE_RECORD` 和资源释放 helper；用户断点
-  安装复用 `NoumenEptApplyOnAllProcessors`；`_NoumenHypervisorEptProxyHookRemove` 复用
+  安装复用 `_NoumenHookApplyOnAllProcessors`；`NoumenEptProxyHookRemove` 复用
   统一的 Stale 回复 helper；`_NoumenHypervisorSvmHook` 和
-  `_NoumenHypervisorHookNtCreateFile` 拆出锁页、准备和 hypercall 发送 helper。
+  `NoumenFunctionHookNtCreateFile` 拆出锁页、准备和 hypercall 发送 helper。
 - 命令 9/13/14 的输入校验仍保留原有错误码；移除流程对旧的 `Kind`/`Method`
   校验语义保持不变。
+
+关于 NtCreateFile 命令 14 内部的三个 helper（现在均位于
+`deviceio/function_hook.c` 且为 static）：
+
+- `NoumenNtCreateFilePrepare`：安装/移除前的状态检查、解析 NtCreateFile、
+  分配/复用 SVM trampoline 页以及清空命中日志；这是命令 14 的状态准备，
+  不是通用 hook API。
+- `NoumenNtCreateFileSendHook`：在选定处理器上发送 0x3A（安装）或 0x31
+  （移除）hypercall，是实际执行 SVM NPT 函数 hook 安装/移除的步骤。
+- `NoumenNtCreateFileReadLog`：只服务命令 14 的 `READ_LOG` 动作，复制命中日志
+  快照；它不是 hook 安装/移除所必需的。
 
 ## 6. 验证记录
 
@@ -235,7 +252,7 @@ InstallTargetHook(
 
     // 此时 g_HookResult.OriginalFunction 指向可调用的 origin 入口。
     // 实际驱动也可以在安装前把 OriginPage 保存到自己的状态中（例如
-    // hook.c 的 g_Ept.Origin），避免代理在安装完成前被并发调用。
+    // function_hook.c 的 g_Ept.Origin），避免代理在安装完成前被并发调用。
     return STATUS_SUCCESS;
 }
 ```
@@ -243,5 +260,6 @@ InstallTargetHook(
 卸载时先 `NoumenHookRemove(TargetFunction, ...)` 移除 detour，等待所有在线核
 retire 且已经进入 origin 的调用退出，再用 `NoumenHookRemove(OriginPage, ...)`
 移除 Hide hook，最后才能释放 `OriginPage`。`NoumenNtCreateFileHandler` 在
-`hook.c` 中的实现就是这个流程的完整版本，并额外用 `InFlight`/`Closing` 保护
+`deviceio/function_hook.c` 中的实现就是这个流程的完整版本，并额外用
+`InFlight`/`Closing` 保护
 origin 页的释放时机。
