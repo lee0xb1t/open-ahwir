@@ -127,6 +127,39 @@ NoumenHandleHypercallPing(
 
 static
 NTSTATUS
+NoumenHandleEptHookInternal(
+    _In_ const NOUMEN_EPT_HOOK_REQUEST *Request,
+    _Out_ PNOUMEN_HOOK_RESULT Result
+    )
+{
+    UINT64 reply = 0;
+    ULONG processor = 0;
+    NTSTATUS status;
+
+    RtlZeroMemory(Result, sizeof(*Result));
+
+    status = _NoumenHypervisorEptHook(
+        Request->VirtualAddress,
+        Request->Kind,
+        Request->Remove != 0,
+        Request->Processor,
+        Request->ProcessId,
+        Request->Handler,
+        Request->Trampoline,
+        &reply,
+        &processor);
+
+    if (NT_SUCCESS(status)) {
+        Result->Reply = reply;
+        Result->Processor = processor;
+        Result->Reserved = 0;
+    }
+
+    return status;
+}
+
+static
+NTSTATUS
 NoumenHandleEptHook(
     _In_reads_bytes_(InputLength) const VOID *Input,
     _In_ ULONG InputLength,
@@ -202,7 +235,7 @@ NoumenHandleSvmHook(
     response = (NOUMEN_EPT_HOOK_RESPONSE *)Output;
     *Written = 0;
 
-    status = NoumenHypervisorSvmHook(
+    status = _NoumenHypervisorSvmHook(
         request->VirtualAddress,
         request->Handler,
         request->Trampoline,
@@ -598,7 +631,7 @@ NoumenHandleEptHook(
 {
     const NOUMEN_EPT_HOOK_REQUEST *request;
     PNOUMEN_EPT_HOOK_RESPONSE response;
-    NOUMEN_HOOK_RESULT result;
+    NOUMEN_HOOK_RESULT result = { 0 };
     NTSTATUS status;
 
     *Written = 0;
@@ -619,27 +652,61 @@ NoumenHandleEptHook(
         return STATUS_INVALID_PARAMETER;
     }
 
-    // 与旧 NoumenHypervisorEptHook 一致：硬件断点 kind 已移除，安装和移除
+    // 与旧 _NoumenHypervisorEptHook 一致：硬件断点 kind 已移除，安装和移除
     // 都明确返回不支持，而不是落到 remove 分支。
     if (request->Kind == NOUMEN_HOOK_KIND_BREAKPOINT) {
         return STATUS_NOT_SUPPORTED;
     }
 
-    if (request->Remove != 0) {
+    //
+    // 命令 9 的 Kind 只用于兼容旧的原始 ABI；公共调用方应使用 hook.h 中按
+    // kind 拆分的 NoumenHookInstall* 函数。DETOUR_TRAMPOLINE 在命令 9 中
+    // 历史上代表驱动内置的 NtCreateFile proxy，仍然走内部入口。
+    //
+    if (request->Kind == NOUMEN_HOOK_KIND_DETOUR_TRAMPOLINE) {
+        status = NoumenHandleEptHookInternal(request, &result);
+    } else if (request->Remove != 0) {
         status = NoumenHookRemove(
             request->VirtualAddress,
-            request->Processor,
             request->ProcessId,
+            request->Processor,
             &result);
     } else {
-        status = NoumenHookInstall(
-            request->VirtualAddress,
-            (NOUMEN_HOOK_KIND)request->Kind,
-            request->Processor,
-            request->ProcessId,
-            (NOUMEN_HOOK_HANDLER)(ULONG_PTR)request->Handler,
-            (NOUMEN_HOOK_TRAMPOLINE)(ULONG_PTR)request->Trampoline,
-            &result);
+        switch (request->Kind) {
+        case NOUMEN_HOOK_KIND_DETOUR_INTERNAL:
+            if (request->ProcessId != 0 ||
+                request->Handler != 0 ||
+                request->Trampoline != 0) {
+                status = NoumenHandleEptHookInternal(request, &result);
+            } else {
+                status = NoumenHookInstallDetourInternal(
+                    request->VirtualAddress,
+                    request->Processor,
+                    &result);
+            }
+            break;
+        case NOUMEN_HOOK_KIND_HIDE:
+            status = NoumenHookInstallHide(
+                request->VirtualAddress,
+                request->ProcessId,
+                request->Processor,
+                &result);
+            break;
+        case NOUMEN_HOOK_KIND_USER_BREAKPOINT:
+            if (request->Handler != 0 || request->Trampoline != 0) {
+                status = NoumenHandleEptHookInternal(request, &result);
+            } else {
+                status = NoumenHookInstallUserBreakpoint(
+                    request->VirtualAddress,
+                    request->ProcessId,
+                    request->Processor,
+                    &result);
+            }
+            break;
+        default:
+            status = STATUS_INVALID_PARAMETER;
+            break;
+        }
     }
 
     if (!NT_SUCCESS(status)) {
@@ -676,7 +743,7 @@ NoumenHandleResolveNtCreateFile(
         return STATUS_BUFFER_TOO_SMALL;
     }
 
-    status = NoumenHypervisorResolveNtCreateFile(&address);
+    status = _NoumenHypervisorResolveNtCreateFile(&address);
 
     if (!NT_SUCCESS(status)) {
         return status;
@@ -813,7 +880,7 @@ NoumenHandleHookNtCreateFile(
         maxRecords = request->MaxRecords;
     }
 
-    status = NoumenHypervisorHookNtCreateFile(
+    status = _NoumenHypervisorHookNtCreateFile(
         request->Action,
         request->Processor,
         maxRecords,

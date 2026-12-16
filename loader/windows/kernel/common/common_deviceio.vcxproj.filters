@@ -25,6 +25,7 @@
     <ClInclude Include="elf.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="elfloader.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="hook.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="hook_internal.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="hypercall.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="hypervisor.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="hypervisor_internal.h"><Filter>Header Files</Filter></ClInclude>

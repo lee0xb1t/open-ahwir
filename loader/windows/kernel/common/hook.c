@@ -538,6 +538,7 @@ NoumenEptHookInstall(
     _In_ ULONG Processor,
     _In_ ULONG ProcessId,
     _In_ UINT64 Handler,
+    _In_ UINT64 Trampoline,
     _Out_ PUINT64 Reply,
     _Out_opt_ PULONG ActualProcessor
     )
@@ -623,7 +624,7 @@ NoumenEptHookInstall(
         Kind == NOUMEN_HOOK_KIND_USER_BREAKPOINT && pagePhysical != 0
             ? pagePhysical
             : Handler,
-        0);
+        Trampoline);
 
     NoumenHypervisorEndHypercall(previousAffinity);
 
@@ -907,7 +908,7 @@ NoumenEptHooksReleasePid(
 }
 
 NTSTATUS
-NoumenHypervisorEptHook(
+_NoumenHypervisorEptHook(
     _In_ UINT64 VirtualAddress,
     _In_ ULONG Kind,
     _In_ BOOLEAN Remove,
@@ -919,8 +920,6 @@ NoumenHypervisorEptHook(
     _Out_opt_ PULONG ActualProcessor
     )
 {
-    UNREFERENCED_PARAMETER(Trampoline);
-
     if (Reply == NULL) {
         return STATUS_INVALID_PARAMETER;
     }
@@ -986,6 +985,7 @@ NoumenHypervisorEptHook(
         Processor,
         ProcessId,
         Handler,
+        Trampoline,
         Reply,
         ActualProcessor);
 }
@@ -1176,7 +1176,7 @@ NoumenSvmHookLockPage(
 }
 
 NTSTATUS
-NoumenHypervisorSvmHook(
+_NoumenHypervisorSvmHook(
     _In_ UINT64 VirtualAddress,
     _In_ UINT64 Handler,
     _In_ UINT64 Trampoline,
@@ -1758,7 +1758,7 @@ NoumenNtCreateFilePrepareLocked(
             return STATUS_INSUFFICIENT_RESOURCES;
         }
 
-        status = NoumenHypervisorResolveNtCreateFile(&address);
+        status = _NoumenHypervisorResolveNtCreateFile(&address);
 
         if (!NT_SUCCESS(status)) {
             KeReleaseMutex(&g_NtcfStateLock, FALSE);
@@ -1835,7 +1835,7 @@ NoumenNtCreateFileSendHook(
 }
 
 NTSTATUS
-NoumenHypervisorHookNtCreateFile(
+_NoumenHypervisorHookNtCreateFile(
     _In_ ULONG Action,
     _In_ ULONG Processor,
     _In_ ULONG MaxRecords,
@@ -1981,7 +1981,7 @@ NoumenEptProxyHookInstall(
     // 地址由 uapp 解析后传入；这里再解析一次做一致性校验，防止把 proxy
     // 装到别的函数上。
     //
-    status = NoumenHypervisorResolveNtCreateFile(&ntcf);
+    status = _NoumenHypervisorResolveNtCreateFile(&ntcf);
 
     if (!NT_SUCCESS(status)) {
         return status;
@@ -2513,7 +2513,7 @@ NoumenEptProxyRelease(
 }
 
 NTSTATUS
-NoumenHypervisorResolveNtCreateFile(
+_NoumenHypervisorResolveNtCreateFile(
     _Out_ PUINT64 Address
     )
 {
@@ -2628,35 +2628,22 @@ NoumenHookCleanup(
 }
 
 //
+// NoumenHook 公共接口：按 kind 拆分的安装函数和统一移除函数。
 //
-// NoumenHook 公共接口：统一后端入口。
-//
-// 当前 hypervisor 侧只有 VMX/EPT hook 接入通用入口；SVM hook 支持后在这里按
-// 当前后端分发，调用方不需要改用后端专用函数。NtCreateFile 是驱动内置的
-// 组合 hook，继续走 NoumenHypervisorHookNtCreateFile。
+// 公共函数统一调用内部后端入口 _NoumenHypervisorEptHook；以后 SVM hook 支持后，
+// 在内部入口补充分发即可，公共函数签名不变。
 //
 
 static
-VOID
-NoumenHookCopyResult(
-    _Out_ PNOUMEN_HOOK_RESULT Result,
-    _In_ UINT64 Reply,
-    _In_ ULONG Processor
-    )
-{
-    Result->Reply = Reply;
-    Result->Processor = Processor;
-    Result->Reserved = 0;
-}
-
 NTSTATUS
-NoumenHookInstall(
+NoumenHookCallEpt(
     _In_ UINT64 VirtualAddress,
-    _In_ NOUMEN_HOOK_KIND Kind,
-    _In_ ULONG Processor,
+    _In_ ULONG Kind,
+    _In_ BOOLEAN Remove,
     _In_ ULONG ProcessId,
-    _In_opt_ NOUMEN_HOOK_HANDLER Handler,
-    _In_opt_ NOUMEN_HOOK_TRAMPOLINE Trampoline,
+    _In_ ULONG Processor,
+    _In_ UINT64 Handler,
+    _In_ UINT64 Trampoline,
     _Out_ PNOUMEN_HOOK_RESULT Result
     )
 {
@@ -2670,56 +2657,134 @@ NoumenHookInstall(
 
     RtlZeroMemory(Result, sizeof(*Result));
 
-    status = NoumenHypervisorEptHook(
-        VirtualAddress,
-        (ULONG)Kind,
-        FALSE,
-        Processor,
-        ProcessId,
-        (UINT64)(ULONG_PTR)Handler,
-        (UINT64)(ULONG_PTR)Trampoline,
-        &reply,
-        &actualProcessor);
+    //
+    // 公共 DetourTrampoline 允许调用方提供 handler/origin trampoline；命令 9
+    // 的历史 kind 3 路径仍由内部 _NoumenHypervisorEptHook 转给驱动内置的
+    // NtCreateFile proxy，二者分开处理。
+    //
+    if (!Remove && Kind == NOUMEN_HOOK_KIND_DETOUR_TRAMPOLINE) {
+        status = NoumenEptHookInstall(
+            VirtualAddress,
+            Kind,
+            Processor,
+            ProcessId,
+            Handler,
+            Trampoline,
+            &reply,
+            &actualProcessor);
+    } else {
+        status = _NoumenHypervisorEptHook(
+            VirtualAddress,
+            Kind,
+            Remove,
+            Processor,
+            ProcessId,
+            Handler,
+            Trampoline,
+            &reply,
+            &actualProcessor);
+    }
 
     if (NT_SUCCESS(status)) {
-        NoumenHookCopyResult(Result, reply, actualProcessor);
+        Result->Reply = reply;
+        Result->Processor = actualProcessor;
+        Result->Reserved = 0;
     }
 
     return status;
+}
+
+NTSTATUS
+NoumenHookInstallDetourInternal(
+    _In_ UINT64 VirtualAddress,
+    _In_ ULONG Processor,
+    _Out_ PNOUMEN_HOOK_RESULT Result
+    )
+{
+    return NoumenHookCallEpt(
+        VirtualAddress,
+        NOUMEN_HOOK_KIND_DETOUR_INTERNAL,
+        FALSE,
+        0,
+        Processor,
+        0,
+        0,
+        Result);
+}
+
+NTSTATUS
+NoumenHookInstallHide(
+    _In_ UINT64 VirtualAddress,
+    _In_ ULONG ProcessId,
+    _In_ ULONG Processor,
+    _Out_ PNOUMEN_HOOK_RESULT Result
+    )
+{
+    return NoumenHookCallEpt(
+        VirtualAddress,
+        NOUMEN_HOOK_KIND_HIDE,
+        FALSE,
+        ProcessId,
+        Processor,
+        0,
+        0,
+        Result);
+}
+
+NTSTATUS
+NoumenHookInstallDetourTrampoline(
+    _In_ UINT64 VirtualAddress,
+    _In_ NOUMEN_HOOK_HANDLER Handler,
+    _In_ NOUMEN_HOOK_TRAMPOLINE Trampoline,
+    _In_ ULONG Processor,
+    _Out_ PNOUMEN_HOOK_RESULT Result
+    )
+{
+    return NoumenHookCallEpt(
+        VirtualAddress,
+        NOUMEN_HOOK_KIND_DETOUR_TRAMPOLINE,
+        FALSE,
+        0,
+        Processor,
+        (UINT64)(ULONG_PTR)Handler,
+        (UINT64)(ULONG_PTR)Trampoline,
+        Result);
+}
+
+NTSTATUS
+NoumenHookInstallUserBreakpoint(
+    _In_ UINT64 VirtualAddress,
+    _In_ ULONG ProcessId,
+    _In_ ULONG Processor,
+    _Out_ PNOUMEN_HOOK_RESULT Result
+    )
+{
+    return NoumenHookCallEpt(
+        VirtualAddress,
+        NOUMEN_HOOK_KIND_USER_BREAKPOINT,
+        FALSE,
+        ProcessId,
+        Processor,
+        0,
+        0,
+        Result);
 }
 
 NTSTATUS
 NoumenHookRemove(
     _In_ UINT64 VirtualAddress,
-    _In_ ULONG Processor,
     _In_ ULONG ProcessId,
+    _In_ ULONG Processor,
     _Out_ PNOUMEN_HOOK_RESULT Result
     )
 {
-    UINT64 reply = 0;
-    ULONG actualProcessor = 0;
-    NTSTATUS status;
-
-    if (Result == NULL) {
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    RtlZeroMemory(Result, sizeof(*Result));
-
-    status = NoumenHypervisorEptHook(
+    return NoumenHookCallEpt(
         VirtualAddress,
         NOUMEN_HOOK_KIND_DETOUR_INTERNAL,
         TRUE,
-        Processor,
         ProcessId,
+        Processor,
         0,
         0,
-        &reply,
-        &actualProcessor);
-
-    if (NT_SUCCESS(status)) {
-        NoumenHookCopyResult(Result, reply, actualProcessor);
-    }
-
-    return status;
+        Result);
 }

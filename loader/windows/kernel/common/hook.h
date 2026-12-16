@@ -1,7 +1,6 @@
 #pragma once
 
 #include <ntddk.h>
-#include "command.h"
 #include "hypercall.h"
 
 //
@@ -19,150 +18,137 @@ typedef struct _NOUMEN_HOOK_RESULT
 } NOUMEN_HOOK_RESULT, *PNOUMEN_HOOK_RESULT;
 
 //
-// 统一 hook 类型。数值与 hypercall ABI 的 NOUMEN_HOOK_KIND_* 一致；以后增加
-// SVM hook 时继续复用这些类型，调用方不需要切换接口。
-//
-typedef enum _NOUMEN_HOOK_KIND
-{
-    NoumenHookKindDetourInternal = NOUMEN_HOOK_KIND_DETOUR_INTERNAL,
-    NoumenHookKindHide = NOUMEN_HOOK_KIND_HIDE,
-    NoumenHookKindDetourTrampoline = NOUMEN_HOOK_KIND_DETOUR_TRAMPOLINE,
-    NoumenHookKindUserBreakpoint = NOUMEN_HOOK_KIND_USER_BREAKPOINT
-} NOUMEN_HOOK_KIND, *PNOUMEN_HOOK_KIND;
-
-//
-// Handler 和 Trampoline 都是调用方提供的内核态虚拟地址：
-// - NOUMEN_HOOK_HANDLER：hook 命中后执行的 handler 地址；
-// - NOUMEN_HOOK_TRAMPOLINE：调用方准备的可执行 trampoline 页基址。
-//
-// 当前 VMX 通用入口只透传这两个值；普通 detour/hide/用户断点调用传 NULL。
-// 需要自定义 handler/trampoline 的调用方必须提供内核可执行内存。
+// 调用方提供的内核态虚拟地址别名，避免用裸 UINT64 表达不了参数语义。
 //
 typedef PVOID NOUMEN_HOOK_HANDLER;
 typedef PVOID NOUMEN_HOOK_TRAMPOLINE;
 
 //
-// 统一安装入口。
+// 安装 DetourInternal hook：hypervisor 在目标页私有副本入口写绝对跳转，
+// 由自己生成内部 trampoline，执行被覆盖的原指令后跳回目标函数。目标必须是
+// 内核虚拟地址（高半区），用户地址返回 Unsupported。
 //
-// VirtualAddress：目标 guest 虚拟地址；ProcessId == 0 表示内核地址，非 0 时
-// 驱动 attach 到目标进程并锁住目标页。Processor 为
-// NOUMEN_HYPERCALL_PROCESSOR_ANY 或具体 CPU 号。
-//
-// 当前只有 VMX/EPT hook 接入本入口；以后 SVM hook 支持后，由本入口按当前
-// 后端分发，调用方接口不变。
+// VirtualAddress：
+//   目标函数入口的 guest 内核虚拟地址。hypervisor 从该地址解码并被覆盖的
+//   完整指令（不超过内部 trampoline 上限），不能位于页边界导致跨页。
+//   hypercall HOOK_INSTALL(5) 的 Rdx 参数。
+// Processor：
+//   执行 VMCALL 的处理器。NOUMEN_HYPERCALL_PROCESSOR_ANY 表示由驱动选择
+//   一个已虚拟化的 CPU，也可以传具体 CPU 号；驱动负责绑核和与 Start/Stop
+//   串行化。
+// Result：
+//   输出参数。`Reply` 为 hypervisor 的 HookError（0 = 成功），没有空闲槽位、
+//   地址未映射、指令不可搬迁等情况都在 `Reply` 中报告；`Processor` 为实际
+//   执行 hypercall 的 CPU。返回值只表示驱动传输是否成功。
 //
 NTSTATUS
-NoumenHookInstall(
+NoumenHookInstallDetourInternal(
     _In_ UINT64 VirtualAddress,
-    _In_ NOUMEN_HOOK_KIND Kind,
     _In_ ULONG Processor,
-    _In_ ULONG ProcessId,
-    _In_opt_ NOUMEN_HOOK_HANDLER Handler,
-    _In_opt_ NOUMEN_HOOK_TRAMPOLINE Trampoline,
     _Out_ PNOUMEN_HOOK_RESULT Result
     );
 
 //
-// 统一移除入口。ProcessId 用于匹配安装记录并把 hypervisor 调用放到目标进程
-// 的 CR3 下；内核地址填 0。
+// 安装 Hide hook：guest 读写该页时看到全 0 私有页，取指仍然执行真实页；
+// 与 HideSelf 不同，hide 只作用于指定页。内核地址和用户地址都可以隐藏。
+//
+// VirtualAddress：
+//   要隐藏的页内任意 guest 虚拟地址；hypervisor 按页粒度处理，并沿用该
+//   地址所在页的原始 EPT 映射属性。hypercall HOOK_INSTALL(5) 的 Rdx 参数。
+// ProcessId：
+//   目标进程 PID。0 表示内核虚拟地址；非 0 时驱动 attach 到该进程、probe
+//   并锁住目标页，用目标进程 CR3 翻译并向 hypervisor 传入目标页的物理地址
+//   提示，同时用 MDL/进程引用保证 hook 存活期间页框号不变。用户态地址必须
+//   填写目标进程 PID。
+// Processor：
+//   执行 VMCALL 的处理器，取值与 NoumenHookInstallDetourInternal 相同。
+// Result：
+//   与 NoumenHookInstallDetourInternal 相同，`Reply` 为 HookError，`Processor`
+//   为实际 CPU。
+//
+NTSTATUS
+NoumenHookInstallHide(
+    _In_ UINT64 VirtualAddress,
+    _In_ ULONG ProcessId,
+    _In_ ULONG Processor,
+    _Out_ PNOUMEN_HOOK_RESULT Result
+    );
+
+//
+// 安装 DetourTrampoline hook：目标必须是内核虚拟地址。调用方提供 proxy
+// handler 和 origin trampoline 页；hypervisor 在目标页私有副本入口跳到
+// `Handler`，把被覆盖的原指令和跳回目标函数的跳转写入 `Trampoline` 页。
+//
+// VirtualAddress：
+//   目标函数入口的 guest 内核虚拟地址（高半区）。hypercall HOOK_INSTALL(5)
+//   的 Rdx 参数。
+// Handler：
+//   内核态 proxy/handler 入口虚拟地址。fake 副本页入口通过绝对跳转进入该
+//   地址；hypercall HOOK_INSTALL(5) 的 R9 参数。必须是已映射的内核地址，
+//   不能为空。
+// Trampoline：
+//   内核态可执行、非分页的 origin 页基址。hypervisor 会把被覆盖的原指令
+//   和一条跳回 `VirtualAddress + stolen_len` 的绝对跳转写到该页；hypercall
+//   HOOK_INSTALL(5) 的 R10 参数。页内空间必须足够容纳原指令和跳转，且不能
+//   在 hook 存活期间被释放。
+// Processor：
+//   执行 VMCALL 的处理器，取值与 NoumenHookInstallDetourInternal 相同。
+// Result：
+//   与 NoumenHookInstallDetourInternal 相同。
+//
+NTSTATUS
+NoumenHookInstallDetourTrampoline(
+    _In_ UINT64 VirtualAddress,
+    _In_ NOUMEN_HOOK_HANDLER Handler,
+    _In_ NOUMEN_HOOK_TRAMPOLINE Trampoline,
+    _In_ ULONG Processor,
+    _Out_ PNOUMEN_HOOK_RESULT Result
+    );
+
+//
+// 安装用户态（EPT 原生）断点：只接受低半区用户虚拟地址，命中后停在 INT3
+// 等待 hypercall 等待表应答；需要在目标进程 CPL3 下执行才会命中。
+//
+// VirtualAddress：
+//   目标用户态虚拟地址（低半区）。hypervisor 在私有 EPT 副本页中放置隐藏
+//   的 0xCC，并保存目标偏移；内核地址返回 Unsupported。hypercall
+//   HOOK_INSTALL(5) 的 Rdx 参数。
+// ProcessId：
+//   目标进程 PID，驱动 attach 到该进程并用 MDL 锁住该页，把锁页得到的物理
+//   页地址作为 hypervisor 的页提示（避免 KVA shadow 下内核 CR3 翻译不到用户
+//   页）。用户地址必须填写目标进程 PID。
+// Processor：
+//   执行 VMCALL 的处理器，取值与 NoumenHookInstallDetourInternal 相同。
+// Result：
+//   与 NoumenHookInstallDetourInternal 相同。
+//
+NTSTATUS
+NoumenHookInstallUserBreakpoint(
+    _In_ UINT64 VirtualAddress,
+    _In_ ULONG ProcessId,
+    _In_ ULONG Processor,
+    _Out_ PNOUMEN_HOOK_RESULT Result
+    );
+
+//
+// 移除目标虚拟地址处的 hook。移除由 hypervisor 按 VA 查找槽位并恢复目标页，
+// Driver 同时取消该地址上的等待项并释放安装时记录的锁页资源。
+//
+// VirtualAddress：
+//   安装 hook 时传入的 guest 虚拟地址；hypervisor 按安装时记录的 CR3 和
+//   偏移匹配对应槽位。hypercall HOOK_REMOVE(6) 的 Rdx 参数。
+// ProcessId：
+//   目标进程 PID。0 表示内核地址；非 0 时驱动用安装记录里的 EPROCESS
+//   attach 到目标进程后发送 VMCALL，并在成功后释放 MDL 和 EPROCESS 引用。
+// Processor：
+//   执行 VMCALL 的处理器，取值与 NoumenHookInstallDetourInternal 相同。
+// Result：
+//   与 NoumenHookInstallDetourInternal 相同。
 //
 NTSTATUS
 NoumenHookRemove(
     _In_ UINT64 VirtualAddress,
-    _In_ ULONG Processor,
     _In_ ULONG ProcessId,
+    _In_ ULONG Processor,
     _Out_ PNOUMEN_HOOK_RESULT Result
-    );
-
-//
-// 以下函数保留原有入口名和参数，供既有调用方使用。NtCreateFile 是驱动内置的
-// 组合 hook，仍然由 NoumenHypervisorHookNtCreateFile（命令 14 的实现）负责，
-// 不属于通用 NoumenHookInstall 接口。
-//
-
-//
-// 在运行 guest 的处理器上安装或移除 `VirtualAddress` 处的 EPT hook / 隐藏
-// 断点；处理器选择方式与 ping hypercall 相同。`Kind` 是
-// NOUMEN_HOOK_KIND_BREAKPOINT / USER_BREAKPOINT / DETOUR_INTERNAL / HIDE /
-// DETOUR_TRAMPOLINE，`Remove` 置位时忽略。
-//
-// `ProcessId` 非 0 时，loader 查找进程、attach 到它、probe 并锁住目标页，并在
-// 发 VMCALL 期间保持 attach，因此 hypervisor 看到的是目标进程的 CR3。r3 地址
-// 必须这样做。锁页还会在 hook 存活期间固定该页，使页框号在换出/换入后不变。
-//
-// `DETOUR_TRAMPOLINE` 是驱动自有的 NtCreateFile proxy hook：驱动分配 origin
-// 页、把 proxy（NoumenNtCreateFileHandler）和 origin VA 交给 hypervisor；
-// `Handler` 参数被忽略，`Trampoline` 是驱动填好的 origin 页基址。
-//
-// `Reply` 接收 hypervisor 的原始 hook 状态：0 成功，否则是 command.h 里的
-// HookError 编号。非 0 状态仍算传输成功。
-//
-NTSTATUS
-NoumenHypervisorEptHook(
-    _In_ UINT64 VirtualAddress,
-    _In_ ULONG Kind,
-    _In_ BOOLEAN Remove,
-    _In_ ULONG Processor,
-    _In_ ULONG ProcessId,
-    _In_ UINT64 Handler,
-    _In_ UINT64 Trampoline,
-    _Out_ PUINT64 Reply,
-    _Out_opt_ PULONG ActualProcessor
-    );
-
-//
-// SVM/NPT hook with an explicit debug method (NOUMEN_SVM_METHOD_*).
-// DR breakpoints use the linear VA directly and do not need a locked page.
-//
-// `Method == NOUMEN_SVM_METHOD_NPT_HOOK`（5）是 NPT 函数 hook：`Handler` 和
-// `Trampoline` 必须是**内核** VA，且 trampoline 必须是非分页可执行内存——
-// hypervisor 会往里写代码。这两个地址只有驱动能分配，所以正常入口是
-// `NoumenHypervisorHookNtCreateFile`（命令 14）；这里保留通用入口是为了以后
-// 加别的目标函数。
-//
-NTSTATUS
-NoumenHypervisorSvmHook(
-    _In_ UINT64 VirtualAddress,
-    _In_ UINT64 Handler,
-    _In_ UINT64 Trampoline,
-    _In_ ULONG Method,
-    _In_ ULONG Kind,
-    _In_ BOOLEAN Remove,
-    _In_ ULONG Processor,
-    _In_ ULONG ProcessId,
-    _Out_ PUINT64 Reply,
-    _Out_opt_ PULONG ActualProcessor
-    );
-
-//
-// 解析 ntoskrnl 导出的 NtCreateFile 地址，供 uapp 安装测试断点。
-//
-NTSTATUS
-NoumenHypervisorResolveNtCreateFile(
-    _Out_ PUINT64 Address
-    );
-
-//
-// NtCreateFile 的 NPT 函数 hook（`NoumenCommandHookNtCreateFile` 的实现）。
-//
-// `Action` 是 NOUMEN_NTCF_ACTION_INSTALL / REMOVE / READ_LOG：
-//
-// - INSTALL：解析 `NtCreateFile`，确保 NonPagedPool trampoline 已分配，
-//   然后发 hypercall 0x3A，把 handler/trampoline 交给 SVM 后端。返回的
-//   `Response->Reply` 是 hypervisor 的 HookError（0 = 成功）；非 0 也是
-//   “传输成功”，由调用方展示。
-// - REMOVE：发 hypercall 0x31，成功则清除安装状态。trampoline 保留复用。
-// - READ_LOG：把环形缓冲里最新的 `MaxRecords` 条记录复制到 `Records`。
-//
-// handler 在 guest 内核里执行，只记录 ObjectName/DesiredAccess/
-// CreateDisposition 等参数，不阻塞、不修改调用。详细栈布局见 hook.c。
-//
-NTSTATUS
-NoumenHypervisorHookNtCreateFile(
-    _In_ ULONG Action,
-    _In_ ULONG Processor,
-    _In_ ULONG MaxRecords,
-    _Out_ PNOUMEN_NT_CREATE_FILE_RESPONSE Response,
-    _Out_writes_bytes_opt_(MaxRecords * sizeof(NOUMEN_NT_CREATE_FILE_LOG)) PNOUMEN_NT_CREATE_FILE_LOG Records,
-    _Out_ PULONG RecordCount
     );

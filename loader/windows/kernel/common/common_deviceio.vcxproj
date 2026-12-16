@@ -101,6 +101,7 @@
     <ClInclude Include="elf.h" />
     <ClInclude Include="elfloader.h" />
     <ClInclude Include="hook.h" />
+    <ClInclude Include="hook_internal.h" />
     <ClInclude Include="hypercall.h" />
     <ClInclude Include="hypervisor.h" />
     <ClInclude Include="hypervisor_internal.h" />

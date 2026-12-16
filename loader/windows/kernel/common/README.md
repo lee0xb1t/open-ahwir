@@ -13,7 +13,8 @@
 common.h / Public.h       公共类型、池标签和 flavor 开关
 command.h                 IOCTL/驱动命令 ABI
 elf.h / elfloader.c/h     ELF 镜像装载
-hook.c/h                  NoumenHook* 公共接口、hook 记录、NtCreateFile hook、EPT proxy
+hook.c/h                  NoumenHook* 按 kind 拆分的公共接口、hook 记录、NtCreateFile hook、EPT proxy
+hook_internal.h           驱动内部使用的 _NoumenHypervisor* 及 NtCreateFile/SVM 入口
 hypercall.c/h             hypercall 封装
 hypervisor.c/h            镜像、KernelArgs、HideSelf、日志、处理器选择
 hypervisor_internal.h     hypervisor.c 与 hook.c 共享的内部接口
@@ -52,21 +53,16 @@ msbuild common_kdmapper.vcxproj /p:Configuration=Release /p:Platform=x64
 
 对外 hook 接口统一在 `hook.h` 声明，`hook.c` 实现。所有入口返回 `NTSTATUS`
 表示驱动传输层结果，hypervisor 的 `HookError` 放在 `NOUMEN_HOOK_RESULT.Reply`
-或 `NOUMEN_NT_CREATE_FILE_RESPONSE.Reply`：0 成功，非 0 时仍可能返回
-`STATUS_SUCCESS`，调用方需要同时检查两者。
+：0 成功，非 0 时仍可能返回 `STATUS_SUCCESS`，调用方需要同时检查两者。
 
 ```c
 typedef PVOID NOUMEN_HOOK_HANDLER;
 typedef PVOID NOUMEN_HOOK_TRAMPOLINE;
 
 NOUMEN_HOOK_RESULT result;
-NTSTATUS status = NoumenHookInstall(
+NTSTATUS status = NoumenHookInstallDetourInternal(
     virtualAddress,
-    NoumenHookKindDetourInternal,
     NOUMEN_HYPERCALL_PROCESSOR_ANY,
-    processId,  /* 0 = 内核地址 */
-    NULL,       /* Handler：普通调用传 NULL */
-    NULL,       /* Trampoline：普通调用传 NULL */
     &result);
 
 if (!NT_SUCCESS(status) || result.Reply != 0) {
@@ -74,24 +70,28 @@ if (!NT_SUCCESS(status) || result.Reply != 0) {
 }
 ```
 
-统一入口：
+按 kind 拆分的公共函数：
 
-- `NoumenHookInstall` / `NoumenHookRemove`：当前转发到 VMX/EPT hook；以后 SVM
-  hook 支持后由同一入口按后端分发，调用方接口不变。
-- `NOUMEN_HOOK_KIND` 定义在 `hook.h`，取值
-  `NoumenHookKindDetourInternal`、`NoumenHookKindHide`、
-  `NoumenHookKindDetourTrampoline`、`NoumenHookKindUserBreakpoint`；其数值与
-  hypercall ABI 的 `NOUMEN_HOOK_KIND_*` 一致。
-- `NOUMEN_HOOK_HANDLER` / `NOUMEN_HOOK_TRAMPOLINE` 明确表示内核态虚拟地址；
-  普通调用传 `NULL`，只有需要自定义 handler/trampoline 的后端 hook 才填写。
-- NtCreateFile 是驱动内置组合 hook，不属于通用入口；命令 14 仍走
-  `NoumenHypervisorHookNtCreateFile`。SVM 命令 13 仍走原有的
-  `NoumenHypervisorSvmHook`，没有新增后端专用 `NoumenHook*` 接口。
+- `NoumenHookInstallDetourInternal`：内核地址内部 trampoline detour；
+- `NoumenHookInstallHide`：隐藏指定页的数据视图（内核/用户地址）；
+- `NoumenHookInstallDetourTrampoline`：调用方提供 kernel handler 与 origin
+  trampoline 页的 detour；
+- `NoumenHookInstallUserBreakpoint`：用户态 EPT 原生断点；
+- `NoumenHookRemove`：按 VA 移除上述 hook。
 
-`NoumenHypervisorEptHook`、`NoumenHypervisorSvmHook`、
-`NoumenHypervisorHookNtCreateFile` 和 `NoumenHypervisorResolveNtCreateFile`
-保留原名和原参数，继续供既有调用方使用；命令 9/13/14 的请求和响应 ABI
-没有变化。处理器选择、绑核、目标进程锁页、MDL/EPROCESS 生命周期以及
-origin/trampoline 的释放规则都在 `hook.c` 内维护；`hypervisor.c` 只通过
-`hypervisor_internal.h` 调用 `NoumenHookInitialize`、`NoumenHookReleaseAll`
-和 `NoumenHookCleanup`。审计基线与资源所有权见 [hook.md](hook.md)。
+每个函数的参数含义（目标 VA、ProcessId、Handler、Trampoline、Processor、
+Result）都直接写在 `hook.h` 的声明注释中，对应 hypervisor `HOOK_INSTALL`(5)/
+`HOOK_REMOVE`(6) 的寄存器参数和驱动侧的处理器选择/锁页语义。
+`NOUMEN_HOOK_HANDLER` / `NOUMEN_HOOK_TRAMPOLINE` 是内核态虚拟地址别名，不再用
+裸 `UINT64` 表示。当前公共函数转发到 VMX/EPT 后端；以后 SVM hook 支持后由
+`hook.c` 内部入口分发，公共函数签名不变。
+
+`hook.h` 只放通用公共函数。后端原始入口和函数专用入口（`_NoumenHypervisorEptHook`、
+`_NoumenHypervisorSvmHook`、`_NoumenHypervisorResolveNtCreateFile`、
+`_NoumenHypervisorHookNtCreateFile`）以下划线标记，声明在 `hook_internal.h`，
+仅供驱动内部命令处理使用，不属于公共 API。NtCreateFile 是驱动内置组合 hook，
+不放在通用 `hook.h` 中；命令 9/13/14 的请求和响应 ABI 没有变化。处理器选择、
+绑核、目标进程锁页、MDL/EPROCESS 生命周期以及 origin/trampoline 的释放规则都在
+`hook.c` 内维护；`hypervisor.c` 只通过 `hypervisor_internal.h` 调用
+`NoumenHookInitialize`、`NoumenHookReleaseAll` 和 `NoumenHookCleanup`。审计基线与
+资源所有权见 [hook.md](hook.md)。

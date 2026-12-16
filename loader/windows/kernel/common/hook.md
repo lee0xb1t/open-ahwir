@@ -97,27 +97,34 @@ deviceio/command.c
 阶段交付：
 
 1. 本审计文档单独提交。
-2. 新增 `hook.h/.c` 和 `NoumenHook*` 接口，并让 deviceio handler 改用该接口。
+2. 新增 `hook.h/.c` 和按 kind 拆分的 `NoumenHook*` 接口，并让 deviceio handler
+   改用该接口。
 3. 抽出 hook 实现模块、消除重复逻辑、拆分过长函数并补全资源生命周期注释。
 4. 更新公共文档，完成 Debug/Release 构建和宿主回归测试。
 
 ## 5. 实施结果
 
-- 新增 `hook.h` / `hook.c`，提供统一入口 `NoumenHookInstall` / `NoumenHookRemove`
-  和 `NOUMEN_HOOK_KIND` 枚举；`Handler` / `Trampoline` 使用
+- 新增 `hook.h` / `hook.c`，提供按 kind 拆分的
+  `NoumenHookInstallDetourInternal`、`NoumenHookInstallHide`、
+  `NoumenHookInstallDetourTrampoline`、`NoumenHookInstallUserBreakpoint` 以及
+  `NoumenHookRemove`；`Handler` / `Trampoline` 使用
   `NOUMEN_HOOK_HANDLER` / `NOUMEN_HOOK_TRAMPOLINE` 别名表达内核态虚拟地址。
-  当前入口只接入 VMX/EPT，后续 SVM hook 支持后复用同一入口。
-- 不新增后端专用 `NoumenHook*` 接口：SVM 命令 13 保留原有
-  `NoumenHypervisorSvmHook`，NtCreateFile 命令 14 保留原有
-  `NoumenHypervisorHookNtCreateFile`；命令 9 改用统一入口，命令 9/13/14 的
-  请求/响应布局未变。
+  公共函数内部统一调用下划线标记的内部后端入口；以后 SVM hook 支持后在内部
+  入口补充分发，公共函数签名不变。
+- `hook.h` 只保留通用公共函数；`NtCreateFile` 专用函数和 SVM 原始入口移到
+  `hook_internal.h`，以 `_NoumenHypervisorHookNtCreateFile`、
+  `_NoumenHypervisorResolveNtCreateFile`、`_NoumenHypervisorSvmHook`、
+  `_NoumenHypervisorEptHook` 命名，仅供驱动内部使用。
+- `NoumenHookInstallDetourTrampoline` 把调用方提供的 kernel handler 和 origin
+  trampoline 页直接传给 hypervisor；命令 9 的历史 `DETOUR_TRAMPOLINE` 仍走
+  驱动内置 NtCreateFile proxy 的内部路径。命令 9/13/14 的请求/响应布局未变。
 - hook 实现（锁页记录、NtCreateFile 日志与 handler、EPT proxy、SVM 锁页）从
   `hypervisor.c` 移到 `hook.c`，`hypervisor.c` 只保留初始化、Stop、卸载时的
   生命周期调用；两个文件共享的声明集中在 `hypervisor_internal.h`。
 - EPT/SVM 锁页记录共用 `NOUMEN_HOOK_PAGE_RECORD` 和资源释放 helper；用户断点
   安装复用 `NoumenEptApplyOnAllProcessors`；`NoumenEptProxyHookRemove` 复用
-  统一的 Stale 回复 helper；`NoumenHypervisorSvmHook` 和
-  `NoumenHypervisorHookNtCreateFile` 拆出锁页、准备和 hypercall 发送 helper。
+  统一的 Stale 回复 helper；`_NoumenHypervisorSvmHook` 和
+  `_NoumenHypervisorHookNtCreateFile` 拆出锁页、准备和 hypercall 发送 helper。
 - 命令 9/13/14 的输入校验仍保留原有错误码；移除流程对旧的 `Kind`/`Method`
   校验语义保持不变。
 

@@ -12,5 +12,6 @@
 #include "elfloader.h"
 #include "hypercall.h"
 #include "hypervisor.h"
+#include "hook_internal.h"
 #include "noumenlog.h"
 #include "path.h"

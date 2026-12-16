@@ -12,6 +12,7 @@
 #include "path.h"
 #include "hypercall.h"
 #include "hypervisor.h"
+#include "hook_internal.h"
 #include "noumenlog.h"
 #include "serial.h"
 #include "command.h"
