@@ -83,13 +83,18 @@ NoumenHookInstallHide(
 //   目标函数入口的 guest 内核虚拟地址（高半区）。hypercall HOOK_INSTALL(5)
 //   的 Rdx 参数。
 // Handler：
-//   内核态 proxy/handler 入口虚拟地址。fake 副本页入口通过绝对跳转进入该
-//   地址；hypercall HOOK_INSTALL(5) 的 R9 参数。必须是已映射的内核地址，
-//   不能为空。
+//   替换目标函数后首先执行的内核函数地址（proxy/replacement handler）。
+//   目标页 fake 副本入口用绝对跳转直接进入这里，hypercall HOOK_INSTALL(5)
+//   的 R9 参数。它不是 hypervisor 回调，不会收到统一的上下文参数：CPU 以
+//   原调用约定直接执行该函数，因此 Handler 必须自行保存需要保存的寄存器，
+//   在合适的时机通过普通函数调用进入 Trampoline 执行被覆盖的原指令，再把
+//   原函数的返回值返回给调用者。必须是已映射的内核高半区地址，不能为空。
 // Trampoline：
 //   内核态可执行、非分页的 origin 页基址。hypervisor 会把被覆盖的原指令
 //   和一条跳回 `VirtualAddress + stolen_len` 的绝对跳转写到该页；hypercall
-//   HOOK_INSTALL(5) 的 R10 参数。页内空间必须足够容纳原指令和跳转，且不能
+//   HOOK_INSTALL(5) 的 R10 参数。它由 Handler 通过普通 call 进入：origin
+//   执行完被覆盖的原指令后跳回目标函数继续执行，原函数 ret 时返回到 Handler，
+//   再由 Handler 返回给原始调用者。页内空间必须足够容纳原指令和跳转，且不能
 //   在 hook 存活期间被释放。
 // Processor：
 //   执行 VMCALL 的处理器，取值与 NoumenHookInstallDetourInternal 相同。
