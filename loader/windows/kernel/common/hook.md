@@ -156,7 +156,7 @@ deviceio/command.c
 ```c
 typedef NTSTATUS (NTAPI *PFN_TARGET_FUNCTION)(PVOID Context, ULONG Value);
 
-static NOUMEN_HOOK_TRAMPOLINE g_Trampoline;
+static NOUMEN_HOOK_RESULT g_HookResult;
 
 //
 // 目标函数入口的替换函数。它不是 hypervisor 回调：fake 页入口直接跳到这里。
@@ -172,8 +172,9 @@ TargetProxy(
 {
     PFN_TARGET_FUNCTION original;
 
+    // 从安装结果取得原函数入口（origin trampoline 页的可调用地址）。
     // 这里可以记录参数或修改值。
-    original = (PFN_TARGET_FUNCTION)(ULONG_PTR)g_Trampoline;
+    original = (PFN_TARGET_FUNCTION)g_HookResult.OriginalFunction;
 
     if (original == NULL) {
         return STATUS_UNSUCCESSFUL;
@@ -193,16 +194,12 @@ InstallTargetHook(
     )
 {
     NOUMEN_HOOK_RESULT hideResult;
-    NOUMEN_HOOK_RESULT hookResult;
     NTSTATUS status;
 
     //
     // OriginPage 必须是 NonPagedPool 的、页对齐的可执行内核页，且在
     // hypervisor direct-map 范围内。隐藏它只影响数据视图：执行仍走真实页，
     // guest 数据读看到全 0，无法读取或修改 hypervisor 写进去的 origin 代码。
-    //
-    g_Trampoline = (NOUMEN_HOOK_TRAMPOLINE)OriginPage;
-
     status = NoumenHookInstallHide(
         (UINT64)(ULONG_PTR)OriginPage,
         0,                                  // 内核地址
@@ -222,9 +219,9 @@ InstallTargetHook(
         (NOUMEN_HOOK_HANDLER)TargetProxy,
         (NOUMEN_HOOK_TRAMPOLINE)OriginPage,
         Processor,
-        &hookResult);
+        &g_HookResult);
 
-    if (!NT_SUCCESS(status) || hookResult.Reply != 0) {
+    if (!NT_SUCCESS(status) || g_HookResult.Reply != 0) {
         NOUMEN_HOOK_RESULT removeHide;
 
         (VOID)NoumenHookRemove(
@@ -236,6 +233,9 @@ InstallTargetHook(
         return NT_SUCCESS(status) ? STATUS_UNSUCCESSFUL : status;
     }
 
+    // 此时 g_HookResult.OriginalFunction 指向可调用的 origin 入口。
+    // 实际驱动也可以在安装前把 OriginPage 保存到自己的状态中（例如
+    // hook.c 的 g_Ept.Origin），避免代理在安装完成前被并发调用。
     return STATUS_SUCCESS;
 }
 ```

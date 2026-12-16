@@ -4,6 +4,13 @@
 #include "hypercall.h"
 
 //
+// 调用方提供的内核态虚拟地址别名，避免用裸 UINT64 表达不了参数语义。
+//
+typedef PVOID NOUMEN_HOOK_HANDLER;
+typedef PVOID NOUMEN_HOOK_TRAMPOLINE;
+typedef PVOID NOUMEN_HOOK_ORIGINAL_FUNCTION;
+
+//
 // 一次 hook 操作的统一返回值。
 //
 // `Reply` 是 hypervisor 的原始 HookError：0 成功，否则是 command.h 中列出的
@@ -15,13 +22,12 @@ typedef struct _NOUMEN_HOOK_RESULT
     UINT64 Reply;
     ULONG Processor;
     ULONG Reserved;
+    //
+    // 仅 NoumenHookInstallDetourTrampoline 成功时填写：可直接按目标函数签名
+    // 调用的原函数入口（origin trampoline 页基址）。其它 hook 类型为 NULL。
+    //
+    NOUMEN_HOOK_ORIGINAL_FUNCTION OriginalFunction;
 } NOUMEN_HOOK_RESULT, *PNOUMEN_HOOK_RESULT;
-
-//
-// 调用方提供的内核态虚拟地址别名，避免用裸 UINT64 表达不了参数语义。
-//
-typedef PVOID NOUMEN_HOOK_HANDLER;
-typedef PVOID NOUMEN_HOOK_TRAMPOLINE;
 
 //
 // 安装 DetourInternal hook：hypervisor 在目标页私有副本入口写绝对跳转，
@@ -105,7 +111,9 @@ NoumenHookInstallHide(
 // Processor：
 //   执行 VMCALL 的处理器，取值与 NoumenHookInstallDetourInternal 相同。
 // Result：
-//   与 NoumenHookInstallDetourInternal 相同。
+//   与 NoumenHookInstallDetourInternal 相同；安装成功且 `Reply == 0` 时，
+//   `OriginalFunction` 返回与 `Trampoline` 相同的可调用原函数入口，其它 hook
+//   类型保持为 NULL。
 //
 NTSTATUS
 NoumenHookInstallDetourTrampoline(

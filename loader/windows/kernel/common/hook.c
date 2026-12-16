@@ -2668,7 +2668,9 @@ NoumenHookInstallDetourTrampoline(
     _Out_ PNOUMEN_HOOK_RESULT Result
     )
 {
-    return NoumenHookCallEpt(
+    NTSTATUS status;
+
+    status = NoumenHookCallEpt(
         VirtualAddress,
         NOUMEN_HOOK_KIND_DETOUR_TRAMPOLINE,
         FALSE,
@@ -2677,6 +2679,13 @@ NoumenHookInstallDetourTrampoline(
         (UINT64)(ULONG_PTR)Handler,
         (UINT64)(ULONG_PTR)Trampoline,
         Result);
+
+    if (Result != NULL && NT_SUCCESS(status) && Result->Reply == 0) {
+        Result->OriginalFunction =
+            (NOUMEN_HOOK_ORIGINAL_FUNCTION)(ULONG_PTR)Trampoline;
+    }
+
+    return status;
 }
 
 NTSTATUS
