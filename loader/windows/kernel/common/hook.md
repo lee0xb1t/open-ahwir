@@ -12,7 +12,7 @@ Hook 实现分布在两个模块中：
 | `common/command.h` | 驱动与用户态共享的 IOCTL/命令结构及 hook 请求/日志 ABI。 |
 | `common/hypervisor.c/.h` | 镜像生命周期、处理器选择、hook 执行与记录、NtCreateFile hook、进程退出清理。 |
 | `deviceio/command.c` | 命令 9/13/14 的输入校验、调用上述实现、回填响应结构。 |
-| `deviceio/Command.h` 等 | 驱动入口和通信；kdmapper 只使用公共初始化和基础 hypercall，不调用 hook 封装。 |
+| `deviceio/Driver.h` 等 | 驱动入口和通信；kdmapper 只使用公共初始化和基础 hypercall，不调用 hook 封装。 |
 
 调用方向保持单向：
 
@@ -100,3 +100,30 @@ deviceio/command.c
 2. 新增 `hook.h/.c` 和 `NoumenHook*` 接口，并让 deviceio handler 改用该接口。
 3. 抽出 hook 实现模块、消除重复逻辑、拆分过长函数并补全资源生命周期注释。
 4. 更新公共文档，完成 Debug/Release 构建和宿主回归测试。
+
+## 5. 实施结果
+
+- 新增 `hook.h` / `hook.c`，提供 `NoumenHookInstallEpt`、`NoumenHookRemoveEpt`、
+  `NoumenHookInstallSvm`、`NoumenHookRemoveSvm`、`NoumenHookInstallNtCreateFile`、
+  `NoumenHookRemoveNtCreateFile`、`NoumenHookReadNtCreateFileLog`；
+  `deviceio/command.c` 的命令 9/13/14 已改走这些入口，请求/响应布局未变。
+- hook 实现（锁页记录、NtCreateFile 日志与 handler、EPT proxy、SVM 锁页）从
+  `hypervisor.c` 移到 `hook.c`，`hypervisor.c` 只保留初始化、Stop、卸载时的
+  生命周期调用；两个文件共享的声明集中在 `hypervisor_internal.h`。
+- EPT/SVM 锁页记录共用 `NOUMEN_HOOK_PAGE_RECORD` 和资源释放 helper；用户断点
+  安装复用 `NoumenEptApplyOnAllProcessors`；`NoumenEptProxyHookRemove` 复用
+  统一的 Stale 回复 helper；`NoumenHypervisorSvmHook` 和
+  `NoumenHypervisorHookNtCreateFile` 拆出锁页、准备和 hypercall 发送 helper。
+- 命令 9/13/14 的输入校验仍保留原有错误码；移除流程对旧的 `Kind`/`Method`
+  校验语义保持不变。
+
+## 6. 验证记录
+
+- `python build.py --skip-hypervisor --skip-uapp --configuration Debug --flavor all`：
+  通过，`common_deviceio`、`common_kdmapper` 和两个 flavor 的 `.sys` 均生成；
+- `python build.py --skip-hypervisor --skip-uapp --configuration Release --flavor all`：
+  通过，两个 flavor 的 `.sys` 均生成；
+- 宿主测试：`test-ept-core.py` 63 项通过，`test-svm-core.py` 63 项通过，
+  `test-mem-core.py` 6 项通过；
+- 未执行硬件加载和真实 VMX/SVM 虚拟化验证，仍需要按 hypervisor 文档在目标机器
+  上验收 hook 命中、移除和 Stop 清理路径。

@@ -2205,12 +2205,10 @@ NoumenEptProxyReplyStale(
     _Out_ PUINT64 Reply
     )
 {
-    if (NT_SUCCESS(
-            KeWaitForMutexObject(&g_EptLock, Executive, KernelMode, FALSE, NULL))) {
-        g_Ept.Stale = TRUE;
-        g_Ept.Busy = 0;
-        KeReleaseMutex(&g_EptLock, FALSE);
-    }
+    KeWaitForMutexObject(&g_EptLock, Executive, KernelMode, FALSE, NULL);
+    g_Ept.Stale = TRUE;
+    g_Ept.Busy = 0;
+    KeReleaseMutex(&g_EptLock, FALSE);
 
     *Reply = HookReply;
 
