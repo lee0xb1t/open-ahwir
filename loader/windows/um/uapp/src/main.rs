@@ -1057,8 +1057,9 @@ impl MyApp {
 
     /// 把按 build 选好的 Windows 结构偏移表下发给驱动；`Start` 之前调用。
     ///
-    /// 选不到表（未知 build）时下发 `build = 0`，hypervisor 侧据此关掉依赖偏移的
-    /// 进程检查（TSC 选择性隐藏按 PID 的那条路径会一直不匹配）。
+    /// 当前 hypervisor 没有 WinOffsets 消费者；这条路径仅保留 KernelArgs v4 的
+    /// ABI 兼容和验证能力。运行时 `0x203` hypercall 已随选择性 TSC 隐藏移除而
+    /// 保留编号并固定返回 `3`，这里不再提供对应按钮。
     fn push_win_offsets(&mut self) -> Result<Option<u32>, String> {
         let offsets = self.selected_win_offsets()?;
         let build = if offsets.build == 0 {
@@ -1074,39 +1075,6 @@ impl MyApp {
         };
 
         Ok(build)
-    }
-
-    /// 运行时用 hypercall（`0x203`）覆盖 hypervisor 手里的偏移表。
-    fn hypercall_set_win_offsets(&mut self) -> String {
-        let offsets = match self.selected_win_offsets() {
-            Ok(offsets) => offsets,
-            Err(err) => return err,
-        };
-
-        if offsets.build == 0 {
-            let message = String::from("没有匹配的偏移表，未下发");
-            self.win_offsets_status = message.clone();
-            return message;
-        }
-
-        let size = std::mem::size_of::<command::WinOffsets>() as u64;
-        let pointer = &offsets as *const command::WinOffsets as u64;
-
-        let message = match self.direct_hypercall(
-            hypercall::FUNCTION_TSC_SET_WIN_OFFSETS,
-            pointer,
-            size,
-        ) {
-            Ok(0) => format!(
-                "Hypercall 下发偏移表 build {}（hypervisor 侧已生效）",
-                offsets.build
-            ),
-            Ok(other) => format!("Hypercall 下发失败，RAX = {other:#x}"),
-            Err(err) => format!("Hypercall 下发失败: {err}"),
-        };
-
-        self.win_offsets_status = message.clone();
-        message
     }
 
     fn start_hypervisor_with(&mut self, single_core: bool) -> String {
@@ -1125,8 +1093,8 @@ impl MyApp {
 
         let offsets_note = match (self.push_offsets_on_start, offsets) {
             (false, _) => String::from("，未下发偏移表"),
-            (true, Some(build)) => format!("，偏移表 build {build}"),
-            (true, None) => String::from("，未找到匹配的偏移表（进程检查不可用）"),
+            (true, Some(build)) => format!("，WinOffsets build {build}（仅 ABI）"),
+            (true, None) => String::from("，未找到匹配的 WinOffsets 表"),
         };
 
         match self.request(|device| device.start_hypervisor(single_core, false)) {

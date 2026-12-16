@@ -97,10 +97,12 @@ pub const FUNCTION_TSC_SET_TARGET_NAME: u64 = 0x201;
 ///
 /// `R9 = 0` 清除。模块内的内核代码读 `RDTSC` 同样返回隐藏后的值。
 pub const FUNCTION_TSC_SET_TARGET_MODULE: u64 = 0x202;
-/// TSC 选择性隐藏：运行时下发 Windows 内核结构偏移表。
+/// 运行时下发 Windows 内核结构偏移表（编号保留）。
 ///
 /// `RDX` = `WinOffsets` 结构 VA（14 个 u32，56 字节），`R8` = 字节数。
-/// `build == 0` 表示清除覆盖、退回 `KernelArgs` 里那份。
+/// 选择性 TSC 隐藏已移除，hypervisor 对 `0x203` 固定返回 `3`；uapp 不再提供
+/// 调用入口，常量仅保留 ABI 说明。
+#[allow(dead_code)]
 pub const FUNCTION_TSC_SET_WIN_OFFSETS: u64 = 0x203;
 /// TSC 选择性隐藏：设置可见时钟的除数（`RDX` = N，`1..=1000000`，默认 10）。
 ///
