@@ -158,6 +158,47 @@ NoumenHandleEptHookInternal(
     return status;
 }
 
+//
+// 命令 9 的 DETOUR_TRAMPOLINE 历史语义：驱动内置 NtCreateFile proxy。公共
+// NoumenHookInstallDetourTrampoline 允许调用方提供 Handler/Trampoline，二者
+// 不是同一条路径，因此命令层显式调用内部 proxy 入口。
+//
+static
+NTSTATUS
+NoumenHandleEptProxyHook(
+    _In_ const NOUMEN_EPT_HOOK_REQUEST *Request,
+    _Out_ PNOUMEN_HOOK_RESULT Result
+    )
+{
+    UINT64 reply = 0;
+    ULONG processor = 0;
+    NTSTATUS status;
+
+    RtlZeroMemory(Result, sizeof(*Result));
+
+    if (Request->Remove != 0) {
+        status = _NoumenHypervisorEptProxyHookRemove(
+            Request->VirtualAddress,
+            Request->Processor,
+            &reply,
+            &processor);
+    } else {
+        status = _NoumenHypervisorEptProxyHookInstall(
+            Request->VirtualAddress,
+            Request->Processor,
+            &reply,
+            &processor);
+    }
+
+    if (NT_SUCCESS(status)) {
+        Result->Reply = reply;
+        Result->Processor = processor;
+        Result->Reserved = 0;
+    }
+
+    return status;
+}
+
 static
 NTSTATUS
 NoumenHandleEptHook(
@@ -664,7 +705,7 @@ NoumenHandleEptHook(
     // 历史上代表驱动内置的 NtCreateFile proxy，仍然走内部入口。
     //
     if (request->Kind == NOUMEN_HOOK_KIND_DETOUR_TRAMPOLINE) {
-        status = NoumenHandleEptHookInternal(request, &result);
+        status = NoumenHandleEptProxyHook(request, &result);
     } else if (request->Remove != 0) {
         status = NoumenHookRemove(
             request->VirtualAddress,

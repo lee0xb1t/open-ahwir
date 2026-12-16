@@ -117,9 +117,11 @@ deviceio/command.c
   `_NoumenHypervisorEptHook` 命名，仅供驱动内部使用。
 - `NoumenHookInstallDetourTrampoline` 把调用方提供的 kernel handler 和 origin
   trampoline 页直接传给 hypervisor；命令 9 的历史 `DETOUR_TRAMPOLINE` 仍走
-  驱动内置 NtCreateFile proxy 的内部路径。命令 9/13/14 的请求/响应布局未变。
-- deviceio 的命令 14（NtCreateFile/VMX proxy）在
-  `NoumenEptProxyHookInstall` 中使用公共接口：先用 `NoumenHookInstallHide`
+  驱动内置 NtCreateFile proxy 的内部路径（`_NoumenHypervisorEptProxyHookInstall`/
+  `_NoumenHypervisorEptProxyHookRemove`，由命令 9 handler 显式调用）。命令
+  9/13/14 的请求/响应布局未变。
+- VMX NtCreateFile proxy 的 `NoumenEptProxyHookInstall` 中使用公共接口：先用
+  `NoumenHookInstallHide`
   隐藏 origin/Trampoline 页，再用 `NoumenHookInstallDetourTrampoline` 安装
   proxy hook。`NoumenNtCreateFileHandler` 作为 Handler 位于驱动正常代码页，
   不能隐藏；只有只供 hypervisor 写入和 CPU 执行的 origin 页可以隐藏。
@@ -127,7 +129,7 @@ deviceio/command.c
   `hypervisor.c` 移到 `hook.c`，`hypervisor.c` 只保留初始化、Stop、卸载时的
   生命周期调用；两个文件共享的声明集中在 `hypervisor_internal.h`。
 - EPT/SVM 锁页记录共用 `NOUMEN_HOOK_PAGE_RECORD` 和资源释放 helper；用户断点
-  安装复用 `NoumenEptApplyOnAllProcessors`；`NoumenEptProxyHookRemove` 复用
+  安装复用 `NoumenEptApplyOnAllProcessors`；`_NoumenHypervisorEptProxyHookRemove` 复用
   统一的 Stale 回复 helper；`_NoumenHypervisorSvmHook` 和
   `_NoumenHypervisorHookNtCreateFile` 拆出锁页、准备和 hypercall 发送 helper。
 - 命令 9/13/14 的输入校验仍保留原有错误码；移除流程对旧的 `Kind`/`Method`

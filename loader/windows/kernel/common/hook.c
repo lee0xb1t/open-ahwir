@@ -68,7 +68,7 @@ NoumenHookReleasePageResources(
 // SVM trampoline 必须是 guest 可执行的非分页内存：安装时分配，之后复用。
 // **不能**在移除 hook 时立刻释放——其它 vCPU 可能还在里面执行 handler 或跳回
 // 指令。释放时机见 `NoumenNtCreateFileRelease`。VMX origin 的释放时机见
-// `NoumenEptProxyHookRemove`。
+// `_NoumenHypervisorEptProxyHookRemove`。
 //
 #define NOUMEN_NTCF_LOG_CAPACITY 64
 
@@ -156,18 +156,16 @@ NoumenNtCreateFileHandler(
     _In_ ULONG EaLength
     );
 
-static
 NTSTATUS
-NoumenEptProxyHookInstall(
+_NoumenHypervisorEptProxyHookInstall(
     _In_ UINT64 VirtualAddress,
     _In_ ULONG Processor,
     _Out_ PUINT64 Reply,
     _Out_opt_ PULONG ActualProcessor
     );
 
-static
 NTSTATUS
-NoumenEptProxyHookRemove(
+_NoumenHypervisorEptProxyHookRemove(
     _In_ UINT64 VirtualAddress,
     _In_ ULONG Processor,
     _Out_ PUINT64 Reply,
@@ -893,26 +891,6 @@ _NoumenHypervisorEptHook(
     // 硬件断点（kind 0）已不可用：明确返回“不支持”，不要安装。
     if (Kind == NOUMEN_HOOK_KIND_BREAKPOINT) {
         return STATUS_NOT_SUPPORTED;
-    }
-
-    //
-    // DETOUR_TRAMPOLINE 是驱动自有的 NtCreateFile proxy：proxy 和 origin 页
-    // 都由驱动提供，uapp 不再填 handler VA。安装/移除完全走这里。
-    //
-    if (Kind == NOUMEN_HOOK_KIND_DETOUR_TRAMPOLINE) {
-        if (Remove) {
-            return NoumenEptProxyHookRemove(
-                VirtualAddress,
-                Processor,
-                Reply,
-                ActualProcessor);
-        }
-
-        return NoumenEptProxyHookInstall(
-            VirtualAddress,
-            Processor,
-            Reply,
-            ActualProcessor);
     }
 
     *Reply = 0;
@@ -1905,9 +1883,8 @@ _NoumenHypervisorHookNtCreateFile(
 //
 // 移除顺序反过来，并且要等所有核 retire、origin 里的调用全部退出，才释放页。
 //
-static
 NTSTATUS
-NoumenEptProxyHookInstall(
+_NoumenHypervisorEptProxyHookInstall(
     _In_ UINT64 VirtualAddress,
     _In_ ULONG Processor,
     _Out_ PUINT64 Reply,
@@ -2186,9 +2163,8 @@ NoumenEptProxyReplyStale(
     }
 }
 
-static
 NTSTATUS
-NoumenEptProxyHookRemove(
+_NoumenHypervisorEptProxyHookRemove(
     _In_ UINT64 VirtualAddress,
     _In_ ULONG Processor,
     _Out_ PUINT64 Reply,
@@ -2626,33 +2602,16 @@ NoumenHookCallEpt(
 
     RtlZeroMemory(Result, sizeof(*Result));
 
-    //
-    // 公共 DetourTrampoline 允许调用方提供 handler/origin trampoline；命令 9
-    // 的历史 kind 3 路径仍由内部 _NoumenHypervisorEptHook 转给驱动内置的
-    // NtCreateFile proxy，二者分开处理。
-    //
-    if (!Remove && Kind == NOUMEN_HOOK_KIND_DETOUR_TRAMPOLINE) {
-        status = NoumenEptHookInstall(
-            VirtualAddress,
-            Kind,
-            Processor,
-            ProcessId,
-            Handler,
-            Trampoline,
-            &reply,
-            &actualProcessor);
-    } else {
-        status = _NoumenHypervisorEptHook(
-            VirtualAddress,
-            Kind,
-            Remove,
-            Processor,
-            ProcessId,
-            Handler,
-            Trampoline,
-            &reply,
-            &actualProcessor);
-    }
+    status = _NoumenHypervisorEptHook(
+        VirtualAddress,
+        Kind,
+        Remove,
+        Processor,
+        ProcessId,
+        Handler,
+        Trampoline,
+        &reply,
+        &actualProcessor);
 
     if (NT_SUCCESS(status)) {
         Result->Reply = reply;

@@ -36,6 +36,22 @@ _NoumenHypervisorSvmHook(
     );
 
 NTSTATUS
+_NoumenHypervisorEptProxyHookInstall(
+    _In_ UINT64 VirtualAddress,
+    _In_ ULONG Processor,
+    _Out_ PUINT64 Reply,
+    _Out_opt_ PULONG ActualProcessor
+    );
+
+NTSTATUS
+_NoumenHypervisorEptProxyHookRemove(
+    _In_ UINT64 VirtualAddress,
+    _In_ ULONG Processor,
+    _Out_ PUINT64 Reply,
+    _Out_opt_ PULONG ActualProcessor
+    );
+
+NTSTATUS
 _NoumenHypervisorResolveNtCreateFile(
     _Out_ PUINT64 Address
     );
