@@ -27,6 +27,7 @@
     <ClInclude Include="hook.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="hypercall.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="hypervisor.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="hypervisor_internal.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="noumenlog.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="path.h"><Filter>Header Files</Filter></ClInclude>
   </ItemGroup>
