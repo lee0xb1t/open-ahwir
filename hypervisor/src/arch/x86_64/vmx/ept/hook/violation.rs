@@ -12,25 +12,17 @@ pub fn handle_ept_violation(
     let page_gpa = gpa & !PAGE_MASK;
 
     // 无锁快速过滤：没有槽位标记这个页时，不需要拿全局 HOOKS 锁。
-    let Some(candidate) = lookup_page_marker(page_gpa) else {
+    if !has_page_marker(page_gpa) {
         return Ok(false);
-    };
+    }
 
     let table = HOOKS.lock();
-    let index = {
-        let entry = &table[candidate].entry;
-        let matches = (entry.active || entry.retired_generation != 0)
-            && state::page_matches(entry, page_gpa);
 
-        if matches {
-            candidate
-        } else {
-            // 标记与 entry 可能因槽位复用短暂不一致；回退精确扫描。
-            match state::find_page_or_retired(&table[..], page_gpa) {
-                Some(index) => index,
-                None => return Ok(false),
-            }
-        }
+    // 页标记只是无锁快速过滤：旧槽位 retired 后标记会保留到槽位复用，而同一页
+    // 重新 hook 可能落到另一个 active 槽位。必须优先选择 active entry，否则旧
+    // retired entry 会遮蔽新 hook，导致 EPT violation 按错误 kind/状态处理。
+    let Some(index) = state::find_page_or_retired(&table[..], page_gpa) else {
+        return Ok(false);
     };
 
     let entry = &table[index].entry;

@@ -123,7 +123,8 @@ static HOOKS: sync_lock::Mutex<[HookSlot; MAX_HOOKS]> =
 // EPT violation 热路径的无锁页查找缓存。
 //
 // EPT violation 到达时先扫描这里的每槽主/次页标记，没有命中就直接返回，
-// 不拿全局 HOOKS 锁；命中后再拿锁并校验真实 entry（防止槽位复用竞态）。
+// 不拿全局 HOOKS 锁；命中后再拿锁按 active 优先扫描真实 entry（标记只是
+// 过滤提示，旧槽位 retired 标记不能遮蔽同页的新 active 槽位）。
 // 值 0 表示空槽位，页 GPA + 1 作为标记（GPA 在直接映射范围内，不会溢出）。
 //
 static PAGE_MARKERS: [AtomicU64; MAX_HOOKS * 2] =
@@ -147,18 +148,18 @@ pub(crate) fn publish_page_markers(index: usize, entry: &HookEntry) {
     }
 }
 
-pub(crate) fn lookup_page_marker(page_gpa: u64) -> Option<usize> {
+pub(crate) fn has_page_marker(page_gpa: u64) -> bool {
     let wanted = page_gpa + 1;
 
     for index in 0..MAX_HOOKS {
         if PAGE_MARKERS[index * 2].load(Ordering::Acquire) == wanted
             || PAGE_MARKERS[index * 2 + 1].load(Ordering::Acquire) == wanted
         {
-            return Some(index);
+            return true;
         }
     }
 
-    None
+    false
 }
 
 static GENERATION: AtomicU32 = AtomicU32::new(1);
