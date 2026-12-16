@@ -89,17 +89,24 @@ fn apply(vmx: &mut VmxVcpu, cpu_id: u32) -> Result<u32, HookError> {
             continue;
         }
 
-        if vmx.ept.hide_physical_page(pfn).is_err() {
-            vmx.ept.end_batch();
-            return Err(HookError::NoMemory);
+        if let Err(error) = vmx.ept.hide_physical_page(pfn) {
+            let _ = vmx.ept.end_batch();
+            return Err(map_ept_error(error));
         }
 
         hidden += 1;
     }
 
-    vmx.ept.end_batch();
+    vmx.ept.end_batch().map_err(map_ept_error)?;
 
     Ok(hidden)
+}
+
+fn map_ept_error(error: crate::error::HvError) -> HookError {
+    match error {
+        crate::error::HvError::EptInvalidationFail(_) => HookError::InvalidationFail,
+        _ => HookError::NoMemory,
+    }
 }
 
 /// 镜像页 PFN；`index` 越界返回 `None`。

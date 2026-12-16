@@ -9,7 +9,7 @@ use crate::{
         paging::{self, MemoryType},
         vmx::instruction::Invept,
     },
-    error::{HvError, HvResult},
+    error::{HvError, HvResult, VmResult},
     klog,
 };
 
@@ -175,30 +175,50 @@ impl EptData {
         self.defer_invalidate = true;
     }
 
-    pub fn end_batch(&mut self) {
+    pub fn end_batch(&mut self) -> HvResult<()> {
         self.defer_invalidate = false;
 
         if self.pending_invalidate {
+            self.invalidate()?;
             self.pending_invalidate = false;
-            self.invalidate();
+        }
+
+        Ok(())
+    }
+
+    /// 立即失效当前 EPTP 的翻译；批量窗口内只记录 pending。
+    pub fn flush(&mut self) -> VmResult<()> {
+        if self.defer_invalidate {
+            self.pending_invalidate = true;
+            return Ok(());
+        }
+
+        self.flush_now()
+    }
+
+    fn flush_now(&mut self) -> VmResult<()> {
+        let eptp = self.eptp.as_raw();
+
+        match Invept::single(eptp) {
+            Ok(()) => Ok(()),
+            Err(single_error) => {
+                klog!(
+                    "diag: INVEPT(single) failed eptp={eptp:#x}: {single_error}; using all-contexts"
+                );
+
+                match Invept::all(eptp) {
+                    Ok(()) => Ok(()),
+                    Err(all_error) => {
+                        klog!("diag: INVEPT(all) also failed eptp={eptp:#x}: {all_error}");
+                        Err(all_error)
+                    }
+                }
+            }
         }
     }
 
-    fn invalidate(&mut self) {
-        if self.defer_invalidate {
-            self.pending_invalidate = true;
-            return;
-        }
-
-        let eptp = self.eptp.as_raw();
-
-        if !Invept::single(eptp) {
-            klog!("diag: INVEPT(single) failed eptp={eptp:#x}; using all-contexts");
-
-            if !Invept::all(eptp) {
-                klog!("diag: INVEPT(all) also failed eptp={eptp:#x}");
-            }
-        }
+    fn invalidate(&mut self) -> HvResult<()> {
+        self.flush().map_err(HvError::EptInvalidationFail)
     }
 
     /// Sets the memory type of every mapped page.
@@ -265,7 +285,7 @@ impl EptData {
             *pte = EptPte::from_raw(value);
         }
 
-        self.invalidate();
+        self.invalidate()?;
 
         Ok(())
     }
@@ -334,7 +354,7 @@ impl EptData {
         *pde = EptPde2mb::from_raw(table.as_raw());
 
         // 2 MiB → 4 KiB 是结构变更：不刷的话 CPU 还会用缓存的 2 MiB 翻译。
-        self.invalidate();
+        self.invalidate()?;
 
         Ok(())
     }
@@ -465,7 +485,7 @@ impl EptData {
 
             self.pdpts[pml4][pdpt] = EptPdpte::from_raw(table.as_raw());
 
-            self.invalidate();
+            self.invalidate()?;
         }
 
         let pfn = self.pdpts[pml4][pdpt].pfn();

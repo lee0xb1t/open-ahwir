@@ -4,7 +4,7 @@
 use core::arch::asm;
 
 use crate::arch::x86_64::addr::PhysAddr;
-use crate::error::VmResult;
+use crate::error::{VmFail, VmResult};
 
 pub fn vmxon(phys: &PhysAddr) -> VmResult<()> {
     unsafe { x86::bits64::vmx::vmxon(phys.as_u64())? };
@@ -31,9 +31,10 @@ pub fn vmptrld(phys: &PhysAddr) -> VmResult<()> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InveptType {
     /// Invalidate translations derived from a single EPTP.
-    SingleContext = 0,
+    #[cfg_attr(not(feature = "vmx-ept"), allow(dead_code))]
+    SingleContext = 1,
     /// Invalidate all translations derived from EPT.
-    AllContexts = 1,
+    AllContexts = 2,
 }
 
 impl InveptType {
@@ -44,6 +45,7 @@ impl InveptType {
 
 /// Operand of the `INVEPT` instruction.
 #[allow(dead_code)] // layout is consumed by the INVEPT stub
+#[repr(C)]
 pub struct InveptDescriptor {
     pub ept_pointer: u64,
     pub reserved: u64,
@@ -70,35 +72,45 @@ impl Invept {
         Self { typ, eptp }
     }
 
-    /// `INVEPT`。返回是否成功（CF = 0）。
+    /// `INVEPT`。VMX 指令成功需要 CF=0 且 ZF=0；VMfailValid 是 ZF=1，
+    /// VMfailInvalid 是 CF=1。
     ///
     /// IMPORTANT: INVEPT/INVVPID **会写标志位**，所以不能用
     /// `options(preserves_flags)` —— 那等于骗编译器「标志没变」，可能让它
-    /// 复用失效的条件码。失败是静默的（CF=1，不做任何失效），必须自己看。
-    pub fn invept(&self) -> bool {
+    /// 复用失效的条件码。失败是静默的，必须自己检查状态并返回错误。
+    pub fn invept(&self) -> VmResult<()> {
         let desc = InveptDescriptor::from_eptp(self.eptp);
-        let ok: u8;
+        let cf: u8;
+        let zf: u8;
 
         unsafe {
             asm!(
                 "invept rcx, [rdx]",
-                "setnc {ok}",
-                in("rcx") self.typ.as_u32(),
+                "setc {cf}",
+                "setz {zf}",
+                in("rcx") self.typ.as_u32() as u64,
                 in("rdx") &desc as *const _,
-                ok = out(reg_byte) ok,
+                cf = out(reg_byte) cf,
+                zf = out(reg_byte) zf,
                 options(nostack),
             );
         }
 
-        ok != 0
+        if cf != 0 {
+            Err(VmFail::VmFailInvalid)
+        } else if zf != 0 {
+            Err(VmFail::VmFailValid)
+        } else {
+            Ok(())
+        }
     }
 
-    pub fn all(eptp: u64) -> bool {
+    pub fn all(eptp: u64) -> VmResult<()> {
         Self::new(InveptType::AllContexts, eptp).invept()
     }
 
-    #[allow(dead_code)] // single-context INVEPT is not used by this hypervisor
-    pub fn single(eptp: u64) -> bool {
+    #[cfg_attr(not(feature = "vmx-ept"), allow(dead_code))]
+    pub fn single(eptp: u64) -> VmResult<()> {
         Self::new(InveptType::SingleContext, eptp).invept()
     }
 }
@@ -150,23 +162,32 @@ impl Invvpid {
             desc: InvvpidDescriptor::new(vpid, linear_address),
         }
     }
-    /// `INVVPID`。返回是否成功（CF = 0）；同 [`Invept::invept`]，不能声明
+    /// `INVVPID`。成功需要 CF=0 且 ZF=0；同 [`Invept::invept`]，不能声明
     /// `preserves_flags`。
-    pub fn invvpid(&self) -> bool {
-        let ok: u8;
+    pub fn invvpid(&self) -> VmResult<()> {
+        let cf: u8;
+        let zf: u8;
 
         unsafe {
             asm!(
                 "invvpid rcx, [rdx]",
-                "setnc {ok}",
-                in("rcx") self.typ.as_u32(),
+                "setc {cf}",
+                "setz {zf}",
+                in("rcx") self.typ.as_u32() as u64,
                 in("rdx") &self.desc as *const _,
-                ok = out(reg_byte) ok,
+                cf = out(reg_byte) cf,
+                zf = out(reg_byte) zf,
                 options(nostack),
             );
         }
 
-        ok != 0
+        if cf != 0 {
+            Err(VmFail::VmFailInvalid)
+        } else if zf != 0 {
+            Err(VmFail::VmFailValid)
+        } else {
+            Ok(())
+        }
     }
 }
 
@@ -260,5 +281,30 @@ impl InstructionError {
 
     pub fn as_raw(&self) -> u64 {
         self.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invept_type_values_match_the_architecture() {
+        assert_eq!(InveptType::SingleContext as u32, 1);
+        assert_eq!(InveptType::AllContexts as u32, 2);
+    }
+
+    #[test]
+    fn invvpid_type_values_match_the_architecture() {
+        assert_eq!(InvvpidType::SingleContext as u32, 1);
+        assert_eq!(InvvpidType::AllContext as u32, 2);
+        assert_eq!(InvvpidType::SingleContextRetainingGlobals as u32, 3);
+    }
+
+    #[test]
+    fn invept_descriptor_is_c_compatible() {
+        assert_eq!(core::mem::size_of::<InveptDescriptor>(), 16);
+        assert_eq!(core::mem::offset_of!(InveptDescriptor, ept_pointer), 0);
+        assert_eq!(core::mem::offset_of!(InveptDescriptor, reserved), 8);
     }
 }

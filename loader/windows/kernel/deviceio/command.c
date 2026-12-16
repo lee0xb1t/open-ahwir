@@ -24,6 +24,8 @@ C_ASSERT(sizeof(NOUMEN_NT_CREATE_FILE_LOG) == 312);
 C_ASSERT(FIELD_OFFSET(NOUMEN_NT_CREATE_FILE_LOG, ObjectName) == 48);
 C_ASSERT(FIELD_OFFSET(NOUMEN_NT_CREATE_FILE_LOG, Flags) == 304);
 C_ASSERT(sizeof(NOUMEN_NT_CREATE_FILE_RESPONSE) == 56);
+C_ASSERT(sizeof(NOUMEN_EPT_TEST_REQUEST) == 16);
+C_ASSERT(sizeof(NOUMEN_EPT_TEST_RESPONSE) == 64);
 
 static
 NTSTATUS
@@ -300,6 +302,16 @@ NoumenHandleSvmHook(
     return STATUS_SUCCESS;
 }
 
+static
+NTSTATUS
+NoumenHandleEptTest(
+    _In_reads_bytes_(InputLength) const VOID *Input,
+    _In_ ULONG InputLength,
+    _Out_writes_bytes_(OutputLength) VOID *Output,
+    _In_ ULONG OutputLength,
+    _Out_ PULONG Written
+    );
+
 static const NOUMEN_COMMAND_HANDLER g_CommandHandlers[NoumenCommandMax] = {
     [NoumenCommandPing] = NoumenHandlePing,
     [NoumenCommandGetInfo] = NoumenHandleGetInfo,
@@ -316,7 +328,8 @@ static const NOUMEN_COMMAND_HANDLER g_CommandHandlers[NoumenCommandMax] = {
     [NoumenCommandGetOsInfo] = NoumenHandleGetOsInfo,
     [NoumenCommandSvmHook] = NoumenHandleSvmHook,
     [NoumenCommandHookNtCreateFile] = NoumenHandleHookNtCreateFile,
-    [NoumenCommandSetWinOffsets] = NoumenHandleSetWinOffsets
+    [NoumenCommandSetWinOffsets] = NoumenHandleSetWinOffsets,
+    [NoumenCommandEptTest] = NoumenHandleEptTest
 };
 
 NTSTATUS
@@ -377,6 +390,44 @@ NoumenHandlePing(
     response->Magic = NOUMEN_PING_MAGIC;
 
     *Written = sizeof(NOUMEN_PING_RESPONSE);
+
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+NoumenHandleEptTest(
+    _In_reads_bytes_(InputLength) const VOID *Input,
+    _In_ ULONG InputLength,
+    _Out_writes_bytes_(OutputLength) VOID *Output,
+    _In_ ULONG OutputLength,
+    _Out_ PULONG Written
+    )
+{
+    const NOUMEN_EPT_TEST_REQUEST *request;
+    PNOUMEN_EPT_TEST_RESPONSE response;
+    NTSTATUS status;
+
+    *Written = 0;
+
+    if (InputLength < sizeof(NOUMEN_EPT_TEST_REQUEST)) {
+        return STATUS_INFO_LENGTH_MISMATCH;
+    }
+
+    if (OutputLength < sizeof(NOUMEN_EPT_TEST_RESPONSE)) {
+        return STATUS_BUFFER_TOO_SMALL;
+    }
+
+    request = (const NOUMEN_EPT_TEST_REQUEST *)Input;
+    response = (PNOUMEN_EPT_TEST_RESPONSE)Output;
+
+    status = NoumenEptTestRun(request, response);
+
+    if (!NT_SUCCESS(status)) {
+        return status;
+    }
+
+    *Written = sizeof(NOUMEN_EPT_TEST_RESPONSE);
 
     return STATUS_SUCCESS;
 }

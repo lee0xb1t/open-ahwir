@@ -231,11 +231,11 @@ fn resolve_original_pte(
 
     vmx.ept
         .split_pde(PhysAddr::new(page_gpa))
-        .map_err(|_| HookError::NoMemory)?;
+        .map_err(map_ept_error)?;
 
     vmx.ept
         .pte_raw(PhysAddr::new(page_gpa))
-        .map_err(|_| HookError::NoMemory)?
+        .map_err(map_ept_error)?
         .ok_or(HookError::NoMemory)
 }
 

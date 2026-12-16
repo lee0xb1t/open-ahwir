@@ -25,6 +25,7 @@ pub enum HookError {
     HypercallsDisabled = 8,
     WrongPageKind = 9,
     UnsupportedCpu = 10,
+    InvalidationFail = 11,
 }
 
 impl HookError {
@@ -897,5 +898,6 @@ mod tests {
         assert!(!HookKind::DetourInternal.is_user_breakpoint());
         assert!(!HookKind::Hide.is_user_breakpoint());
         assert!(!HookKind::DetourTrampoline.is_user_breakpoint());
+        assert_eq!(HookError::InvalidationFail as u32, 11);
     }
 }

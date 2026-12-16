@@ -219,7 +219,7 @@ impl VmxVcpu {
             return Err(HvError::LoadVmxonFail(e));
         }
 
-        instruction::Invept::all(0);
+        instruction::Invept::all(0).map_err(HvError::EptInvalidationFail)?;
 
         klog_verbose!(
             "vmxon: va={:#x} pa={:#x}",

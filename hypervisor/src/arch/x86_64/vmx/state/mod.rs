@@ -279,8 +279,11 @@ impl VmxVcpu {
             self.ept.update_memory_type();
         }
 
-        instruction::Invept::single(self.ept.eptp().as_raw());
-        self.ept_generation = generation;
+        if let Err(error) = self.ept.flush() {
+            klog!("diag: EPT memory-type INVEPT failed: {error}");
+        } else {
+            self.ept_generation = generation;
+        }
     }
 
     /// Apply all exit-time EPT/hook/HideSelf updates for this vCPU.

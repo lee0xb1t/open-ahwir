@@ -7,7 +7,8 @@
 #![allow(dead_code)]
 
 pub mod error {
-    pub type VmResult<T> = core::result::Result<T, x86::vmx::VmFail>;
+    pub use x86::vmx::VmFail;
+    pub type VmResult<T> = core::result::Result<T, VmFail>;
 }
 
 pub mod arch {
@@ -66,6 +67,21 @@ pub mod arch {
                 WriteBack = 6,
             }
         }
+
+        pub mod addr {
+            #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+            pub struct PhysAddr(u64);
+
+            impl PhysAddr {
+                pub const fn new(raw: u64) -> Self {
+                    Self(raw)
+                }
+
+                pub const fn as_u64(&self) -> u64 {
+                    self.0
+                }
+            }
+        }
     }
 }
 
@@ -74,3 +90,6 @@ pub mod exit_info;
 
 #[path = "../../../src/arch/x86_64/vmx/ept/types.rs"]
 pub mod ept_types;
+
+#[path = "../../../src/arch/x86_64/vmx/instruction.rs"]
+pub mod instruction;

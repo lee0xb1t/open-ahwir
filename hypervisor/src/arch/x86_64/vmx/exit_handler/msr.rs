@@ -8,7 +8,9 @@ use crate::arch::x86_64::{
 };
 
 #[cfg(feature = "vmx-ept")]
-use crate::arch::x86_64::vmx::{ept, instruction::Invept};
+use crate::arch::x86_64::vmx::ept;
+#[cfg(feature = "vmx-ept")]
+use crate::arch::x86_64::resume::Terminate;
 
 use super::skip_instruction;
 
@@ -184,7 +186,10 @@ pub(super) fn emulate_wrmsr(vcpu: &mut Vcpu, context: &mut GuestContext) -> Emul
             vmx_vcpu.ept.update_memory_type();
         }
 
-        Invept::single(vmx_vcpu.ept.eptp().as_raw());
+        vmx_vcpu
+            .ept
+            .flush()
+            .map_err(|_| EmulationError::Terminate(Terminate::internal()))?;
         vmx_vcpu.ept_generation = generation;
     }
 

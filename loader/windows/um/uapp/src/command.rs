@@ -87,6 +87,8 @@ pub enum Command {
     HookNtCreateFile = 14,
     /// 下发 Windows 内核结构偏移表（56 字节）；必须在 `StartHypervisor` 之前。
     SetWinOffsets = 15,
+    /// 驱动 EPT hook 自检（detour/hide/跨页状态切换+失效验证）。
+    EptTest = 16,
 }
 
 impl Command {
@@ -112,6 +114,7 @@ impl Command {
             Self::SvmHook => "SvmHook",
             Self::HookNtCreateFile => "HookNtCreateFile",
             Self::SetWinOffsets => "SetWinOffsets",
+            Self::EptTest => "EptTest",
         }
     }
 }
@@ -209,6 +212,45 @@ pub struct EptHookResponse {
     pub processor: u32,
     pub reserved: u32,
 }
+
+/// `NoumenCommandEptTest` request (16 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EptTestRequest {
+    /// Test bitmask; 0 means all tests.
+    pub tests: u32,
+    /// Iterations per test per virtualized CPU; 0 means default.
+    pub iterations: u32,
+    pub reserved0: u32,
+    pub reserved1: u32,
+}
+
+/// `NoumenCommandEptTest` response (64 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EptTestResponse {
+    pub version: u32,
+    pub tests: u32,
+    pub passed: u32,
+    pub failed: u32,
+    pub status: i32,
+    pub hook_reply: u64,
+    pub checks: u64,
+    pub failures: u64,
+    pub processors: u32,
+    pub iterations: u32,
+    pub reserved0: u32,
+    pub reserved1: u32,
+}
+
+pub const EPT_TEST_VERSION: u32 = 1;
+pub const EPT_TEST_DETOUR_1PAGE: u32 = 0x01;
+pub const EPT_TEST_HIDE_1PAGE: u32 = 0x02;
+pub const EPT_TEST_DETOUR_CROSS_PAGE: u32 = 0x04;
+pub const EPT_TEST_ALL: u32 =
+    EPT_TEST_DETOUR_1PAGE | EPT_TEST_HIDE_1PAGE | EPT_TEST_DETOUR_CROSS_PAGE;
+pub const EPT_TEST_DEFAULT_ITERATIONS: u32 = 32;
+pub const EPT_TEST_MAX_ITERATIONS: u32 = 10_000;
 
 /// [`Command::SvmHook`] input (32 bytes).
 #[repr(C)]
@@ -430,6 +472,7 @@ pub const fn hook_status_name(status: u64) -> &'static str {
         8 => "hypercall 已禁用（key 为 0）",
         9 => "该页已被另一种 hook 占用",
         10 => "CPU 不支持 monitor trap flag",
+        11 => "INVEPT/INVVPID 失效失败",
         _ => "未知状态",
     }
 }
@@ -849,6 +892,26 @@ impl Device {
         read_struct(&payload)
     }
 
+    /// 运行驱动内置 EPT hook 自检。
+    pub fn ept_test(
+        &self,
+        tests: u32,
+        iterations: u32,
+    ) -> Result<EptTestResponse, Error> {
+        let request = EptTestRequest {
+            tests,
+            iterations,
+            reserved0: 0,
+            reserved1: 0,
+        };
+        let payload = self.execute(
+            Command::EptTest,
+            as_bytes(&request),
+            std::mem::size_of::<EptTestResponse>(),
+        )?;
+        read_struct(&payload)
+    }
+
     /// 安装（[`NTCF_ACTION_INSTALL`]）或移除（[`NTCF_ACTION_REMOVE`]）
     /// `ntoskrnl!NtCreateFile` 的 NPT 函数 hook。
     ///
@@ -1211,6 +1274,14 @@ mod tests {
         assert_eq!(hook_status_name(0), "成功");
         assert_ne!(hook_status_name(1), "未知状态");
         assert_ne!(hook_status_name(10), "未知状态");
+        assert_ne!(hook_status_name(11), "未知状态");
+    }
+
+    #[test]
+    fn ept_test_abi_layout_is_stable() {
+        assert_eq!(std::mem::size_of::<EptTestRequest>(), 16);
+        assert_eq!(std::mem::size_of::<EptTestResponse>(), 64);
+        assert_eq!(EPT_TEST_ALL, 0x07);
     }
 
     #[test]

@@ -81,20 +81,24 @@ fn apply_pending(
 
     // 先 restore retired，再 arm active；同一页可能同时有旧/新记录。
     //
-    // 单个页写失败不能让整个 vCPU 永远卡在“应用不了这一代”上（那会让每个
-    // VM exit 都重试并刷日志）。这里逐页容错：失败的页跳过并记录一次，其余
-    // 页照常应用，最后仍然把 `APPLIED` 推进到这一代。
+    // 逐页尝试其余记录，但只要有一页失败，就不推进 `APPLIED`：这样本核在
+    // 下一次 exit 会重试这一代，而不是带着部分应用的 EPT 视图继续运行。
+    // 页面级失败由 `note_apply_failure` 按 vCPU/代限流记录。
+    let mut first_error = None;
+
     for (index, slot) in table.iter().enumerate() {
         let entry = &slot.entry;
 
         if state::sync_action(entry, applied_value, pending_page) == SyncAction::Restore {
             if let Err(error) = write_page_state(vmx, entry, 0, PteState::RealPassthrough) {
                 note_apply_failure(cpu_id, generation, index, 0, entry, PteState::RealPassthrough, error);
+                first_error.get_or_insert(error);
             }
 
             if entry.page_count > 1 {
                 if let Err(error) = write_page_state(vmx, entry, 1, PteState::RealPassthrough) {
                     note_apply_failure(cpu_id, generation, index, 1, entry, PteState::RealPassthrough, error);
+                    first_error.get_or_insert(error);
                 }
             }
         }
@@ -118,13 +122,19 @@ fn apply_pending(
 
         if let Err(error) = write_page_state(vmx, entry, 0, first_state) {
             note_apply_failure(cpu_id, generation, index, 0, entry, first_state, error);
+            first_error.get_or_insert(error);
         }
 
         if entry.page_count > 1 {
             if let Err(error) = write_page_state(vmx, entry, 1, second_state) {
                 note_apply_failure(cpu_id, generation, index, 1, entry, second_state, error);
+                first_error.get_or_insert(error);
             }
         }
+    }
+
+    if let Some(error) = first_error {
+        return Err(error);
     }
 
     applied.store(generation, Ordering::Release);
@@ -138,12 +148,5 @@ pub(crate) fn apply_pending_logged(
     table: &mut [HookSlot; MAX_HOOKS],
     generation: u32,
 ) {
-    if let Err(error) = apply_pending(cpu_id, vmx, table, generation) {
-        klog!(
-            "EPT hooks: vCPU#{} cannot apply generation {} (will retry): {:?}",
-            cpu_id,
-            generation,
-            error
-        );
-    }
+    let _ = apply_pending(cpu_id, vmx, table, generation);
 }

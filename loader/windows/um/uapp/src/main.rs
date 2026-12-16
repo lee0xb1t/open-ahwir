@@ -235,6 +235,10 @@ struct MyApp {
     push_offsets_on_start: bool,
     /// 环境页：WinOffsets 相关提示。
     win_offsets_status: String,
+    /// 测试页：每个测试、每个虚拟化 CPU 的循环次数。
+    ept_test_iterations: String,
+    /// 测试页：最近一次驱动 EPT 自检结果。
+    ept_test_status: String,
     tab: Tab,
     /// 上一帧的 tab；切 tab 时把滚动条复位到顶部，避免“按钮在视口上方”。
     last_tab: Tab,
@@ -294,6 +298,8 @@ impl Default for MyApp {
             tsc_status: String::new(),
             push_offsets_on_start: true,
             win_offsets_status: String::new(),
+            ept_test_iterations: String::from("32"),
+            ept_test_status: String::new(),
             tab: Tab::DriverLoad,
             last_tab: Tab::DriverLoad,
         }
@@ -1679,6 +1685,89 @@ impl MyApp {
                 }
             }
             Err(err) => err,
+        }
+    }
+
+    fn run_ept_tests(&mut self, tests: u32) -> String {
+        let iterations = match self.ept_test_iterations.trim() {
+            "" => 0,
+            text => match text.parse::<u32>() {
+                Ok(value) => value,
+                Err(_) => {
+                    let message = format!("无效循环次数: {text}");
+                    self.ept_test_status = message.clone();
+                    return message;
+                }
+            },
+        };
+
+        let info = match self.request(|device| device.get_info()) {
+            Ok(info) => {
+                self.info = Some(info);
+                info
+            }
+            Err(error) => {
+                let message = format!("读取驱动信息失败: {error}");
+                self.ept_test_status = message.clone();
+                return message;
+            }
+        };
+
+        if !info.is_running() {
+            let message = format!("Hypervisor 未运行（{}）", info.state_name());
+            self.ept_test_status = message.clone();
+            return message;
+        }
+
+        match self.request(|device| device.ept_test(tests, iterations)) {
+            Ok(response) => {
+                let mut lines = vec![format!(
+                    "版本 {} | tests=0x{:X} passed=0x{:X} failed=0x{:X} | checks={} failures={} | CPUs={} iterations={}",
+                    response.version,
+                    response.tests,
+                    response.passed,
+                    response.failed,
+                    response.checks,
+                    response.failures,
+                    response.processors,
+                    response.iterations
+                )];
+
+                if response.status != 0 {
+                    lines.push(format!(
+                        "第一个失败 NTSTATUS=0x{:08X}{}",
+                        response.status,
+                        if response.hook_reply != 0 {
+                            format!(
+                                "，HookReply={}（{}）",
+                                response.hook_reply,
+                                command::hook_status_name(response.hook_reply)
+                            )
+                        } else {
+                            String::new()
+                        }
+                    ));
+                } else if response.failures == 0 {
+                    lines.push(String::from("全部测试通过"));
+                }
+
+                if response.version != command::EPT_TEST_VERSION {
+                    lines.push(format!(
+                        "协议版本不匹配：期望 {}，收到 {}",
+                        command::EPT_TEST_VERSION,
+                        response.version
+                    ));
+                }
+
+                let message = lines.join("\n");
+                self.ept_test_status = message.clone();
+                message
+            }
+            Err(error) => {
+                let message = format!("EPT 自检失败: {error}");
+                self.ept_test_status = message.clone();
+                message
+            }
         }
     }
 

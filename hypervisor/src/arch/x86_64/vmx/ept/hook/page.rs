@@ -36,27 +36,34 @@ use crate::arch::x86_64::vmx::instruction::{Invept, Invvpid, InvvpidType};
 /// 翻译；字节补丁页要在“clean 副本（数据视图）”和“真实页（执行视图）”之间
 /// 来回切，任何一次残留都会让目标取指看到错的字节。所以每次切完都补一条
 /// `INVVPID(all)`，把当前逻辑处理器上所有 VPID 的线性→物理翻译一并清掉。
-fn invalidate_all_caches(vmx: &VmxVcpu) -> bool {
+fn invalidate_all_caches(vmx: &VmxVcpu) -> Result<(), HookError> {
     let eptp = vmx.ept.eptp().as_raw();
 
-    let ept_ok = Invept::single(eptp) || Invept::all(eptp);
-
-    // 单上下文失败时已经退化成全局；这里再无条件补一次全局，正确性优先。
-    Invept::all(eptp);
-
-    let vpid_ok = Invvpid::new(InvvpidType::AllContext, 0, 0).invvpid();
-
-    if !vpid_ok {
-        klog!("diag: INVVPID(all) failed (byte-patched page may be cached)");
+    if let Err(error) = Invept::single(eptp).or_else(|_| Invept::all(eptp)) {
+        klog!(
+            "diag: INVEPT(single/all) failed eptp={eptp:#x}: {error}"
+        );
+        return Err(HookError::InvalidationFail);
     }
 
-    ept_ok && vpid_ok
+    // 单上下文失败时已经退化成全局；这里再无条件补一次全局，正确性优先。
+    if let Err(error) = Invept::all(eptp) {
+        klog!("diag: INVEPT(all) failed eptp={eptp:#x}: {error}");
+        return Err(HookError::InvalidationFail);
+    }
+
+    if let Err(error) = Invvpid::new(InvvpidType::AllContext, 0, 0).invvpid() {
+        klog!("diag: INVVPID(all) failed (byte-patched page may be cached): {error}");
+        return Err(HookError::InvalidationFail);
+    }
+
+    Ok(())
 }
 
 
 /// 每次页状态切换成功后都要调用的统一入口：清缓存（见文件头注释）。
-fn after_page_change(vmx: &VmxVcpu) {
-    let _ = invalidate_all_caches(vmx);
+fn after_page_change(vmx: &VmxVcpu) -> Result<(), HookError> {
+    invalidate_all_caches(vmx)
 }
 
 
@@ -171,8 +178,9 @@ pub(super) fn single_step_original(
     // 过期翻译会让目标一直执行 fake page 上的 0xCC。
     let eptp = vmx.ept.eptp().as_raw();
 
-    if !Invept::all(eptp) {
-        klog!("diag: INVEPT(all) failed eptp={eptp:#x}");
+    if let Err(error) = Invept::all(eptp) {
+        klog!("diag: INVEPT(all) failed eptp={eptp:#x}: {error}");
+        return Err(EmulationError::Terminate(Terminate::internal()));
     }
 
     begin_single_step(vmx, page_gpa, single_step, false, thread)?;
@@ -271,7 +279,7 @@ pub(super) fn write_page_state(
     let phys = PhysAddr::new(gpa);
 
     if state == PteState::RealPassthrough {
-        let Some(current) = vmx.ept.pte_raw(phys).map_err(|_| HookError::NoMemory)? else {
+        let Some(current) = vmx.ept.pte_raw(phys).map_err(map_ept_error)? else {
             return Ok(());
         };
 
@@ -279,8 +287,8 @@ pub(super) fn write_page_state(
         if desired != current {
             vmx.ept
                 .set_pte(phys, desired)
-                .map_err(|_| HookError::NoMemory)?;
-            after_page_change(vmx);
+                .map_err(map_ept_error)?;
+            after_page_change(vmx)?;
             poke_breakpoint_bytes(entry);
         }
 
@@ -300,12 +308,12 @@ pub(super) fn write_page_state(
         PteState::RealPassthrough => unreachable!(),
     };
 
-    vmx.ept.split_pde(phys).map_err(|_| HookError::NoMemory)?;
+    vmx.ept.split_pde(phys).map_err(map_ept_error)?;
 
     let current = vmx
         .ept
         .pte_raw(phys)
-        .map_err(|_| HookError::NoMemory)?
+        .map_err(map_ept_error)?
         .ok_or(HookError::NoMemory)?;
 
     let desired = state::keep_memory_type(desired, current);
@@ -318,9 +326,9 @@ pub(super) fn write_page_state(
 
     vmx.ept
         .set_pte(phys, desired)
-        .map_err(|_| HookError::NoMemory)?;
+        .map_err(map_ept_error)?;
 
-    after_page_change(vmx);
+    after_page_change(vmx)?;
     poke_breakpoint_bytes(entry);
 
     Ok(())

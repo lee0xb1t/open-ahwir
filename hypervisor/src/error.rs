@@ -48,6 +48,7 @@ pub enum HvError {
     MsrBitmapCtrlFail(VmFail),
     #[cfg(feature = "vmx-ept")]
     EptpCtrlFail(VmFail),
+    EptInvalidationFail(VmFail),
 
     VmexitMsrStoreCtrlFail(VmFail),
     VmexitMsrLoadCtrlFail(VmFail),
@@ -116,6 +117,9 @@ impl Display for HvError {
             HvError::MsrBitmapCtrlFail(e) => write!(f, "Failed to set MSR bitmap: {}", e),
             #[cfg(feature = "vmx-ept")]
             HvError::EptpCtrlFail(e) => write!(f, "Failed to set EPT pointer: {}", e),
+            HvError::EptInvalidationFail(e) => {
+                write!(f, "Failed to invalidate EPT translations: {}", e)
+            }
             HvError::VmexitMsrStoreCtrlFail(e) => {
                 write!(f, "Failed to set VM-exit MSR store area: {}", e)
             }
@@ -207,6 +211,7 @@ impl HvError {
             HvError::VcpuNotInitialized => 31,
             #[cfg(feature = "vmx-ept")]
             HvError::EptpCtrlFail(_) => 32,
+            HvError::EptInvalidationFail(_) => 39,
             HvError::UnsupportedKargs => 33,
             HvError::BadPhysMap => 34,
             HvError::SvmAlreadyEnabled => 35,

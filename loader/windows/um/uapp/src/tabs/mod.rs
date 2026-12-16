@@ -3,6 +3,7 @@
 pub mod driver_load;
 pub mod memory;
 pub mod svm;
+pub mod tests;
 pub mod tips;
 pub mod tsc;
 pub mod vmx;
@@ -18,16 +19,18 @@ pub enum Tab {
     Svm,
     Tsc,
     Memory,
+    Tests,
     Tips,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 6] = [
+    pub const ALL: [Tab; 7] = [
         Tab::DriverLoad,
         Tab::Vmx,
         Tab::Svm,
         Tab::Tsc,
         Tab::Memory,
+        Tab::Tests,
         Tab::Tips,
     ];
 
@@ -38,6 +41,7 @@ impl Tab {
             Tab::Svm => "SVM/NPT",
             Tab::Tsc => "TSC",
             Tab::Memory => "内存",
+            Tab::Tests => "测试",
             Tab::Tips => "提示",
         }
     }
@@ -51,6 +55,7 @@ pub fn show(app: &mut MyApp, ui: &mut egui::Ui) {
         Tab::Svm => svm::show(app, ui),
         Tab::Tsc => tsc::show(app, ui),
         Tab::Memory => memory::show(app, ui),
+        Tab::Tests => tests::show(app, ui),
         Tab::Tips => tips::show(app, ui),
     }
 }

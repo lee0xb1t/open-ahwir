@@ -430,6 +430,7 @@ pub const fn hook_status_name(status: u64) -> &'static str {
         8 => "hypercall 已禁用（key 为 0）",
         9 => "该页已被另一种 hook 占用",
         10 => "CPU 不支持 monitor trap flag",
+        11 => "INVEPT/INVVPID 失效失败",
         _ => "未知状态",
     }
 }
@@ -1211,6 +1212,7 @@ mod tests {
         assert_eq!(hook_status_name(0), "成功");
         assert_ne!(hook_status_name(1), "未知状态");
         assert_ne!(hook_status_name(10), "未知状态");
+        assert_ne!(hook_status_name(11), "未知状态");
     }
 
     #[test]

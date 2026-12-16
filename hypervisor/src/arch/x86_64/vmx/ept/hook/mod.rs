@@ -70,6 +70,13 @@ pub use install::{install, remove, remove_page};
 pub use sync::sync;
 pub use violation::handle_ept_violation;
 
+pub(crate) fn map_ept_error(error: crate::error::HvError) -> HookError {
+    match error {
+        crate::error::HvError::EptInvalidationFail(_) => HookError::InvalidationFail,
+        _ => HookError::NoMemory,
+    }
+}
+
 struct HookSlot {
     entry: HookEntry,
     fake: Page<[u8; PAGE_SIZE]>,

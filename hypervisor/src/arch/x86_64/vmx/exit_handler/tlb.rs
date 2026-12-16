@@ -1,6 +1,6 @@
 use crate::arch::x86_64::{
     guest_context::GuestContext,
-    resume::EmulationResult,
+    resume::{EmulationError, EmulationResult, Terminate},
     vcpu::Vcpu,
     vmx::instruction::{Invvpid, InvvpidType},
 };
@@ -14,7 +14,8 @@ pub(super) fn emulate_invpcid(vcpu: &mut Vcpu, context: &mut GuestContext) -> Em
         2 => Invvpid::new(InvvpidType::SingleContext, vpid, 0),
         _ => Invvpid::new(InvvpidType::SingleContextRetainingGlobals, vpid, 0),
     }
-    .invvpid();
+    .invvpid()
+    .map_err(|_| EmulationError::Terminate(Terminate::internal()))?;
 
     skip_instruction(context)
 }

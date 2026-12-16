@@ -18,7 +18,7 @@ use super::skip_instruction;
 #[cfg(feature = "vmx-ept")]
 use crate::arch::x86_64::{
     paging::MemoryType,
-    vmx::{ept, instruction::Invept},
+    vmx::ept,
 };
 
 pub(super) fn handle_mov_cr(vcpu: &mut Vcpu, context: &mut GuestContext) -> EmulationResult<()> {
@@ -138,7 +138,10 @@ fn emulate_mov_to_cr0(
                 vmx_vcpu.ept.update_memory_type();
             }
 
-            Invept::single(vmx_vcpu.ept.eptp().as_raw());
+            vmx_vcpu
+                .ept
+                .flush()
+                .map_err(|_| EmulationError::Terminate(Terminate::internal()))?;
             vmx_vcpu.ept_generation = generation;
         }
     }
@@ -189,7 +192,8 @@ fn emulate_mov_to_cr3(
             vcpu.backend.as_vmx().vpid,
             0,
         )
-        .invvpid();
+        .invvpid()
+        .map_err(|_| EmulationError::Terminate(Terminate::internal()))?;
     }
 
     new_cr3.write()?;
@@ -252,7 +256,9 @@ fn emulate_mov_to_cr4(
         || (!new_cr4.pcid_enable() && curr_cr4.pcid_enable())
         || (new_cr4.smep_enable() && !curr_cr4.smep_enable())
     {
-        Invvpid::new(InvvpidType::SingleContext, vcpu.backend.as_vmx().vpid, 0).invvpid();
+        Invvpid::new(InvvpidType::SingleContext, vcpu.backend.as_vmx().vpid, 0)
+            .invvpid()
+            .map_err(|_| EmulationError::Terminate(Terminate::internal()))?;
     }
 
     vmcs::control::Cr4Shadow::write_shadow(new_cr4.as_raw())?;

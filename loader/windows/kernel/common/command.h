@@ -68,7 +68,12 @@ typedef enum _NOUMEN_COMMAND
     // 的“全量替换”语义，也不用让驱动自己懂 EPROCESS。
     //
     NoumenCommandSetWinOffsets = 15,
-    NoumenCommandMax = 16
+    //
+    // EPT hook 自检：驱动在受控的可执行测试页上执行 detour/hide/跨页切换，
+    // uapp 测试页发送并显示结果。
+    //
+    NoumenCommandEptTest = 16,
+    NoumenCommandMax = 17
 } NOUMEN_COMMAND;
 
 #pragma pack(push, 8)
@@ -135,7 +140,7 @@ typedef struct _NOUMEN_EPT_HOOK_REQUEST
 // `Reply` 是 hypervisor 的 hook 状态：0 表示成功，否则是 HookError 编号
 // （1 = 地址无效，2 = 未映射，3 = 不支持，4 = 无槽位，5 = 无内存，
 // 6 = 已 hook，7 = 未找到，8 = hypercall 禁用，9 = 页类型冲突，
-// 10 = CPU 不支持 MTF）。
+// 10 = CPU 不支持 MTF，11 = INVEPT/INVVPID 失败）。
 //
 typedef struct _NOUMEN_EPT_HOOK_RESPONSE
 {
@@ -143,6 +148,49 @@ typedef struct _NOUMEN_EPT_HOOK_RESPONSE
     ULONG Processor;
     ULONG Reserved;
 } NOUMEN_EPT_HOOK_RESPONSE, *PNOUMEN_EPT_HOOK_RESPONSE;
+
+//
+// `NoumenCommandEptTest`：驱动 EPT hook 自检。
+//
+#define NOUMEN_EPT_TEST_VERSION            1UL
+#define NOUMEN_EPT_TEST_DETOUR_1PAGE       0x01UL
+#define NOUMEN_EPT_TEST_HIDE_1PAGE         0x02UL
+#define NOUMEN_EPT_TEST_DETOUR_CROSS_PAGE  0x04UL
+#define NOUMEN_EPT_TEST_ALL                (NOUMEN_EPT_TEST_DETOUR_1PAGE | \
+                                             NOUMEN_EPT_TEST_HIDE_1PAGE | \
+                                             NOUMEN_EPT_TEST_DETOUR_CROSS_PAGE)
+#define NOUMEN_EPT_TEST_DEFAULT_ITERATIONS  32UL
+#define NOUMEN_EPT_TEST_MAX_ITERATIONS      10000UL
+
+typedef struct _NOUMEN_EPT_TEST_REQUEST
+{
+    // 测试位掩码；0 = 全部测试。
+    ULONG Tests;
+    // 每个测试、每个虚拟化处理器的循环次数；0 = 默认值。
+    ULONG Iterations;
+    ULONG Reserved0;
+    ULONG Reserved1;
+} NOUMEN_EPT_TEST_REQUEST, *PNOUMEN_EPT_TEST_REQUEST;
+
+typedef struct _NOUMEN_EPT_TEST_RESPONSE
+{
+    ULONG Version;
+    // 实际执行的测试位掩码。
+    ULONG Tests;
+    // 通过/失败的测试位掩码。
+    ULONG Passed;
+    ULONG Failed;
+    // 第一个失败原因；全部通过为 STATUS_SUCCESS。
+    NTSTATUS Status;
+    // 第一次非 0 的 hypervisor HookError（0 = 没有）。
+    UINT64 HookReply;
+    UINT64 Checks;
+    UINT64 Failures;
+    ULONG Processors;
+    ULONG Iterations;
+    ULONG Reserved0;
+    ULONG Reserved1;
+} NOUMEN_EPT_TEST_RESPONSE, *PNOUMEN_EPT_TEST_RESPONSE;
 
 typedef struct _NOUMEN_READ_KERNEL_IMAGE
 {

@@ -12,6 +12,7 @@ DriverEntry(
 
     NoumenHypervisorInitialize();
     NoumenFunctionHookInitialize();
+    NoumenEptTestInitialize();
 
     status = NoumenLogInitialize();
 

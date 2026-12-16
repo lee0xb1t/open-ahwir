@@ -14,6 +14,7 @@
 #include "hypervisor.h"
 #include "hook_internal.h"
 #include "function_hook.h"
+#include "ept_test.h"
 #include "noumenlog.h"
 #include "serial.h"
 #include "command.h"

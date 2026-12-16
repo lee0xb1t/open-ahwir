@@ -495,4 +495,25 @@ mod tests {
         assert_eq!(count, 4);
         assert_eq!(total, 15);
     }
+
+    #[test]
+    fn driver_ept_test_prologue_is_relocatable_and_fourteen_bytes() {
+        // Must match g_NoumenEptTestCode in deviceio/ept_test.c.
+        let bytes = [
+            0x48, 0x89, 0xC8, // mov rax, rcx (3)
+            0x48, 0x83, 0xC0, 0x05, // add rax, 5 (4)
+            0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, // 7 nops
+            0xC3, // ret
+        ];
+        let mut total = 0usize;
+
+        while total < 14 {
+            let insn = decode(&bytes[total..]).expect("test prologue decodes");
+            assert!(insn.is_relocatable());
+            total += insn.len as usize;
+        }
+
+        assert_eq!(total, 14);
+        assert_eq!(bytes[total], 0xC3);
+    }
 }
