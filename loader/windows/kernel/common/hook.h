@@ -2,6 +2,7 @@
 
 #include <ntddk.h>
 #include "command.h"
+#include "hypercall.h"
 
 //
 // 一次 hook 操作的统一返回值。
@@ -18,62 +19,55 @@ typedef struct _NOUMEN_HOOK_RESULT
 } NOUMEN_HOOK_RESULT, *PNOUMEN_HOOK_RESULT;
 
 //
-// 安装一个 VMX/EPT hook。
+// 统一 hook 类型。数值与 hypercall ABI 的 NOUMEN_HOOK_KIND_* 一致；以后增加
+// SVM hook 时继续复用这些类型，调用方不需要切换接口。
 //
-// `Kind` 为 NOUMEN_HOOK_KIND_DETOUR_INTERNAL / HIDE / USER_BREAKPOINT。
-// `Processor` 为 NOUMEN_HYPERCALL_PROCESSOR_ANY 或具体 CPU 号。`ProcessId`
-// 为 0 表示内核地址；非 0 时驱动 attach 到该进程并锁住目标页。
-// `Handler` 是保留字段，普通调用填 0；用户断点未走驱动锁页时才会作为页
-// 物理地址提示传给 hypervisor。
+typedef enum _NOUMEN_HOOK_KIND
+{
+    NoumenHookKindDetourInternal = NOUMEN_HOOK_KIND_DETOUR_INTERNAL,
+    NoumenHookKindHide = NOUMEN_HOOK_KIND_HIDE,
+    NoumenHookKindDetourTrampoline = NOUMEN_HOOK_KIND_DETOUR_TRAMPOLINE,
+    NoumenHookKindUserBreakpoint = NOUMEN_HOOK_KIND_USER_BREAKPOINT
+} NOUMEN_HOOK_KIND, *PNOUMEN_HOOK_KIND;
+
+//
+// Handler 和 Trampoline 都是调用方提供的内核态虚拟地址：
+// - NOUMEN_HOOK_HANDLER：hook 命中后执行的 handler 地址；
+// - NOUMEN_HOOK_TRAMPOLINE：调用方准备的可执行 trampoline 页基址。
+//
+// 当前 VMX 通用入口只透传这两个值；普通 detour/hide/用户断点调用传 NULL。
+// 需要自定义 handler/trampoline 的调用方必须提供内核可执行内存。
+//
+typedef PVOID NOUMEN_HOOK_HANDLER;
+typedef PVOID NOUMEN_HOOK_TRAMPOLINE;
+
+//
+// 统一安装入口。
+//
+// VirtualAddress：目标 guest 虚拟地址；ProcessId == 0 表示内核地址，非 0 时
+// 驱动 attach 到目标进程并锁住目标页。Processor 为
+// NOUMEN_HYPERCALL_PROCESSOR_ANY 或具体 CPU 号。
+//
+// 当前只有 VMX/EPT hook 接入本入口；以后 SVM hook 支持后，由本入口按当前
+// 后端分发，调用方接口不变。
 //
 NTSTATUS
-NoumenHookInstallEpt(
+NoumenHookInstall(
     _In_ UINT64 VirtualAddress,
-    _In_ ULONG Kind,
+    _In_ NOUMEN_HOOK_KIND Kind,
     _In_ ULONG Processor,
     _In_ ULONG ProcessId,
-    _In_ UINT64 Handler,
+    _In_opt_ NOUMEN_HOOK_HANDLER Handler,
+    _In_opt_ NOUMEN_HOOK_TRAMPOLINE Trampoline,
     _Out_ PNOUMEN_HOOK_RESULT Result
     );
 
 //
-// 移除 VirtualAddress 处的 EPT hook。`ProcessId` 用来匹配安装记录并把
-// hypervisor 调用放在目标进程的 CR3 下；内核地址填 0。
+// 统一移除入口。ProcessId 用于匹配安装记录并把 hypervisor 调用放到目标进程
+// 的 CR3 下；内核地址填 0。
 //
 NTSTATUS
-NoumenHookRemoveEpt(
-    _In_ UINT64 VirtualAddress,
-    _In_ ULONG Processor,
-    _In_ ULONG ProcessId,
-    _Out_ PNOUMEN_HOOK_RESULT Result
-    );
-
-//
-// 安装一个 SVM/NPT hook。`Method` 是 NOUMEN_SVM_METHOD_*，`Kind` 使用与
-// EPT 相同的 NOUMEN_HOOK_KIND_* 编号。
-//
-// 普通 byte-patch/hide/detour-direct 调用把 `Handler`/`Trampoline` 填 0；
-// NOUMEN_SVM_METHOD_NPT_HOOK 需要调用方提供内核 handler 和可执行
-// trampoline。常规的 NtCreateFile 函数 hook 由下面的
-// NoumenHookInstallNtCreateFile 封装，不需要调用方自行准备这两个地址。
-//
-NTSTATUS
-NoumenHookInstallSvm(
-    _In_ UINT64 VirtualAddress,
-    _In_ UINT64 Handler,
-    _In_ UINT64 Trampoline,
-    _In_ ULONG Method,
-    _In_ ULONG Kind,
-    _In_ ULONG Processor,
-    _In_ ULONG ProcessId,
-    _Out_ PNOUMEN_HOOK_RESULT Result
-    );
-
-//
-// 移除 VirtualAddress 处的 SVM/NPT hook。
-//
-NTSTATUS
-NoumenHookRemoveSvm(
+NoumenHookRemove(
     _In_ UINT64 VirtualAddress,
     _In_ ULONG Processor,
     _In_ ULONG ProcessId,
@@ -81,41 +75,9 @@ NoumenHookRemoveSvm(
     );
 
 //
-// 安装驱动内置的 NtCreateFile hook（SVM 走 NPT 函数 hook，VMX 走
-// DetourTrampoline proxy）。`Response` 由驱动填充，`Reply`/`Installed` 等
-// 字段语义与命令 14 相同。
-//
-NTSTATUS
-NoumenHookInstallNtCreateFile(
-    _In_ ULONG Processor,
-    _Out_ PNOUMEN_NT_CREATE_FILE_RESPONSE Response
-    );
-
-//
-// 移除驱动内置的 NtCreateFile hook。trampoline 页保留复用，释放时机由驱动
-// 在停止 hypervisor 后统一处理。
-//
-NTSTATUS
-NoumenHookRemoveNtCreateFile(
-    _In_ ULONG Processor,
-    _Out_ PNOUMEN_NT_CREATE_FILE_RESPONSE Response
-    );
-
-//
-// 读取 NtCreateFile hook 的环形命中日志。`MaxRecords` 为本次最多返回的条数，
-// 0 表示不限制（调用方按输出缓冲容量控制上限）。`RecordCount` 返回写入
-// `Records` 的条数。
-//
-NTSTATUS
-NoumenHookReadNtCreateFileLog(
-    _In_ ULONG MaxRecords,
-    _Out_ PNOUMEN_NT_CREATE_FILE_RESPONSE Response,
-    _Out_writes_bytes_opt_(MaxRecords * sizeof(NOUMEN_NT_CREATE_FILE_LOG)) PNOUMEN_NT_CREATE_FILE_LOG Records,
-    _Out_ PULONG RecordCount
-    );
-
-//
-// 以下函数保留原有入口名和参数，供既有调用方使用。
+// 以下函数保留原有入口名和参数，供既有调用方使用。NtCreateFile 是驱动内置的
+// 组合 hook，仍然由 NoumenHypervisorHookNtCreateFile（命令 14 的实现）负责，
+// 不属于通用 NoumenHookInstall 接口。
 //
 
 //

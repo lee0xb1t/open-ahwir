@@ -186,7 +186,8 @@ NoumenHandleSvmHook(
 {
     const NOUMEN_SVM_HOOK_REQUEST *request;
     NOUMEN_EPT_HOOK_RESPONSE *response;
-    NOUMEN_HOOK_RESULT result;
+    UINT64 reply = 0;
+    ULONG processor = 0;
     NTSTATUS status;
 
     if (InputLength < sizeof(NOUMEN_SVM_HOOK_REQUEST)) {
@@ -201,35 +202,24 @@ NoumenHandleSvmHook(
     response = (NOUMEN_EPT_HOOK_RESPONSE *)Output;
     *Written = 0;
 
-    if (request->Method > NOUMEN_SVM_METHOD_NPT_HOOK ||
-        request->Kind > NOUMEN_HOOK_KIND_USER_BREAKPOINT) {
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    if (request->Remove != 0) {
-        status = NoumenHookRemoveSvm(
-            request->VirtualAddress,
-            request->Processor,
-            request->ProcessId,
-            &result);
-    } else {
-        status = NoumenHookInstallSvm(
-            request->VirtualAddress,
-            request->Handler,
-            request->Trampoline,
-            request->Method,
-            request->Kind,
-            request->Processor,
-            request->ProcessId,
-            &result);
-    }
+    status = NoumenHypervisorSvmHook(
+        request->VirtualAddress,
+        request->Handler,
+        request->Trampoline,
+        request->Method,
+        request->Kind,
+        request->Remove != 0,
+        request->Processor,
+        request->ProcessId,
+        &reply,
+        &processor);
 
     if (!NT_SUCCESS(status)) {
         return status;
     }
 
-    response->Reply = result.Reply;
-    response->Processor = result.Processor;
+    response->Reply = reply;
+    response->Processor = processor;
     response->Reserved = 0;
     *Written = sizeof(*response);
 
@@ -636,18 +626,19 @@ NoumenHandleEptHook(
     }
 
     if (request->Remove != 0) {
-        status = NoumenHookRemoveEpt(
+        status = NoumenHookRemove(
             request->VirtualAddress,
             request->Processor,
             request->ProcessId,
             &result);
     } else {
-        status = NoumenHookInstallEpt(
+        status = NoumenHookInstall(
             request->VirtualAddress,
-            request->Kind,
+            (NOUMEN_HOOK_KIND)request->Kind,
             request->Processor,
             request->ProcessId,
-            request->Handler,
+            (NOUMEN_HOOK_HANDLER)(ULONG_PTR)request->Handler,
+            (NOUMEN_HOOK_TRAMPOLINE)(ULONG_PTR)request->Trampoline,
             &result);
     }
 
@@ -822,17 +813,13 @@ NoumenHandleHookNtCreateFile(
         maxRecords = request->MaxRecords;
     }
 
-    if (request->Action == NOUMEN_NTCF_ACTION_READ_LOG) {
-        status = NoumenHookReadNtCreateFileLog(
-            maxRecords,
-            response,
-            (PNOUMEN_NT_CREATE_FILE_LOG)(response + 1),
-            &count);
-    } else if (request->Action == NOUMEN_NTCF_ACTION_INSTALL) {
-        status = NoumenHookInstallNtCreateFile(request->Processor, response);
-    } else {
-        status = NoumenHookRemoveNtCreateFile(request->Processor, response);
-    }
+    status = NoumenHypervisorHookNtCreateFile(
+        request->Action,
+        request->Processor,
+        maxRecords,
+        response,
+        (PNOUMEN_NT_CREATE_FILE_LOG)(response + 1),
+        &count);
 
     if (!NT_SUCCESS(status)) {
         return status;

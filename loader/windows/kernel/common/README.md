@@ -56,13 +56,17 @@ msbuild common_kdmapper.vcxproj /p:Configuration=Release /p:Platform=x64
 `STATUS_SUCCESS`，调用方需要同时检查两者。
 
 ```c
+typedef PVOID NOUMEN_HOOK_HANDLER;
+typedef PVOID NOUMEN_HOOK_TRAMPOLINE;
+
 NOUMEN_HOOK_RESULT result;
-NTSTATUS status = NoumenHookInstallEpt(
+NTSTATUS status = NoumenHookInstall(
     virtualAddress,
-    NOUMEN_HOOK_KIND_DETOUR_INTERNAL,
+    NoumenHookKindDetourInternal,
     NOUMEN_HYPERCALL_PROCESSOR_ANY,
     processId,  /* 0 = 内核地址 */
-    0,          /* Handler：保留字段 */
+    NULL,       /* Handler：普通调用传 NULL */
+    NULL,       /* Trampoline：普通调用传 NULL */
     &result);
 
 if (!NT_SUCCESS(status) || result.Reply != 0) {
@@ -70,12 +74,19 @@ if (!NT_SUCCESS(status) || result.Reply != 0) {
 }
 ```
 
-接口分组：
+统一入口：
 
-- EPT：`NoumenHookInstallEpt` / `NoumenHookRemoveEpt`；
-- SVM：`NoumenHookInstallSvm` / `NoumenHookRemoveSvm`；
-- NtCreateFile：`NoumenHookInstallNtCreateFile` / `NoumenHookRemoveNtCreateFile` /
-  `NoumenHookReadNtCreateFileLog`。
+- `NoumenHookInstall` / `NoumenHookRemove`：当前转发到 VMX/EPT hook；以后 SVM
+  hook 支持后由同一入口按后端分发，调用方接口不变。
+- `NOUMEN_HOOK_KIND` 定义在 `hook.h`，取值
+  `NoumenHookKindDetourInternal`、`NoumenHookKindHide`、
+  `NoumenHookKindDetourTrampoline`、`NoumenHookKindUserBreakpoint`；其数值与
+  hypercall ABI 的 `NOUMEN_HOOK_KIND_*` 一致。
+- `NOUMEN_HOOK_HANDLER` / `NOUMEN_HOOK_TRAMPOLINE` 明确表示内核态虚拟地址；
+  普通调用传 `NULL`，只有需要自定义 handler/trampoline 的后端 hook 才填写。
+- NtCreateFile 是驱动内置组合 hook，不属于通用入口；命令 14 仍走
+  `NoumenHypervisorHookNtCreateFile`。SVM 命令 13 仍走原有的
+  `NoumenHypervisorSvmHook`，没有新增后端专用 `NoumenHook*` 接口。
 
 `NoumenHypervisorEptHook`、`NoumenHypervisorSvmHook`、
 `NoumenHypervisorHookNtCreateFile` 和 `NoumenHypervisorResolveNtCreateFile`

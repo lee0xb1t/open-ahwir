@@ -103,10 +103,14 @@ deviceio/command.c
 
 ## 5. 实施结果
 
-- 新增 `hook.h` / `hook.c`，提供 `NoumenHookInstallEpt`、`NoumenHookRemoveEpt`、
-  `NoumenHookInstallSvm`、`NoumenHookRemoveSvm`、`NoumenHookInstallNtCreateFile`、
-  `NoumenHookRemoveNtCreateFile`、`NoumenHookReadNtCreateFileLog`；
-  `deviceio/command.c` 的命令 9/13/14 已改走这些入口，请求/响应布局未变。
+- 新增 `hook.h` / `hook.c`，提供统一入口 `NoumenHookInstall` / `NoumenHookRemove`
+  和 `NOUMEN_HOOK_KIND` 枚举；`Handler` / `Trampoline` 使用
+  `NOUMEN_HOOK_HANDLER` / `NOUMEN_HOOK_TRAMPOLINE` 别名表达内核态虚拟地址。
+  当前入口只接入 VMX/EPT，后续 SVM hook 支持后复用同一入口。
+- 不新增后端专用 `NoumenHook*` 接口：SVM 命令 13 保留原有
+  `NoumenHypervisorSvmHook`，NtCreateFile 命令 14 保留原有
+  `NoumenHypervisorHookNtCreateFile`；命令 9 改用统一入口，命令 9/13/14 的
+  请求/响应布局未变。
 - hook 实现（锁页记录、NtCreateFile 日志与 handler、EPT proxy、SVM 锁页）从
   `hypervisor.c` 移到 `hook.c`，`hypervisor.c` 只保留初始化、Stop、卸载时的
   生命周期调用；两个文件共享的声明集中在 `hypervisor_internal.h`。
