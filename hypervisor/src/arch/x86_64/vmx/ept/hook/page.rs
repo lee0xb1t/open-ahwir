@@ -54,7 +54,6 @@ fn invalidate_all_caches(vmx: &VmxVcpu) -> bool {
 }
 
 
-/// 诊断：页状态写入次数（前若干次全打，之后抽样），避免刷屏。
 /// 每次页状态切换成功后都要调用的统一入口：清缓存（见文件头注释）。
 fn after_page_change(vmx: &VmxVcpu) {
     let _ = invalidate_all_caches(vmx);
@@ -318,6 +317,12 @@ pub(super) fn write_page_state(
 
     let desired = state::keep_memory_type(desired, current);
 
+    // 同一状态重复应用（例如多个核同步/重复 HOOK_APPLY）不要再次刷 TLB 和
+    // 做自修改代码 poke；状态确实变化时才写 leaf。
+    if desired == current {
+        return Ok(());
+    }
+
     vmx.ept
         .set_pte(phys, desired)
         .map_err(|_| HookError::NoMemory)?;
@@ -327,4 +332,3 @@ pub(super) fn write_page_state(
 
     Ok(())
 }
-

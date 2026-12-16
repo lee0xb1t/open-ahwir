@@ -129,6 +129,10 @@ bitfield::bitfield! {
 }
 
 impl VmxExitQualificationEptViolation {
+    pub const fn from_raw(raw: u64) -> Self {
+        Self(raw)
+    }
+
     pub const fn as_raw(&self) -> u64 {
         self.0
     }
@@ -786,10 +790,104 @@ bitfield::bitfield! {
 }
 
 impl VmxExitInterruptionInformation {
+    pub const fn from_raw(raw: u32) -> Self {
+        Self(raw)
+    }
+
     pub fn read() -> VmResult<Self> {
         let field = x86::vmx::vmcs::ro::VMEXIT_INTERRUPTION_INFO;
         let value = unsafe { x86::bits64::vmx::vmread(field)? };
         Ok(Self(value as u32))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::arch::x86_64::guest_context::GeneralPurposeRegister;
+
+    #[test]
+    fn exit_reason_decodes_basic_and_flag_bits() {
+        let mut reason = VmxExitReason::from_raw(0);
+
+        assert_eq!(reason.basic_exit_reason(), 0);
+        reason.set_basic_exit_reason(VmxExitReason::EPT_VIOLATION as u16);
+        assert_eq!(reason.basic_exit_reason(), VmxExitReason::EPT_VIOLATION as u16);
+        assert_eq!(reason.as_raw() & 0xFFFF, VmxExitReason::EPT_VIOLATION);
+
+        reason.set_enclave_mode(true);
+        reason.set_pending_mtf_vm_exit(true);
+        reason.set_vm_exit_from_vmx_root(true);
+        reason.set_vm_entry_failure(true);
+
+        assert!(reason.enclave_mode());
+        assert!(reason.pending_mtf_vm_exit());
+        assert!(reason.vm_exit_from_vmx_root());
+        assert!(reason.vm_entry_failure());
+        assert_eq!(
+            reason.as_raw() & !0xFFFF,
+            (1 << 27) | (1 << 28) | (1 << 29) | (1 << 31)
+        );
+    }
+
+    #[test]
+    fn ept_violation_qualification_decodes_access_and_ept_rights() {
+        let qualification = VmxExitQualificationEptViolation::from_raw(
+            (1 << 0) | (1 << 2) | (1 << 3) | (1 << 7) | (1 << 8),
+        );
+
+        assert!(qualification.read_access());
+        assert!(!qualification.write_access());
+        assert!(qualification.execute_access());
+        assert!(qualification.ept_readable());
+        assert!(!qualification.ept_writable());
+        assert!(!qualification.ept_executable());
+        assert!(qualification.guest_linear_address_valid());
+        assert!(qualification.guest_physical_address_valid());
+        assert_eq!(qualification.as_raw(), 0x18D);
+
+        let execute_only = VmxExitQualificationEptViolation::from_raw(1 << 2);
+        assert!(execute_only.execute_access());
+        assert!(!execute_only.ept_executable());
+    }
+
+    #[test]
+    fn mov_cr_qualification_decodes_register_and_memory_lmsw() {
+        let mov_cr = VmxExitQualificationMovCr::from_raw(3 | (1 << 8));
+
+        assert_eq!(
+            mov_cr.access_type(),
+            VmxExitQualificationAccessType::MovToCr
+        );
+        assert_eq!(
+            mov_cr.control_register(),
+            Some(VmxExitQualificationControlRegister::Cr3)
+        );
+        assert_eq!(
+            mov_cr.general_purpose_register(),
+            Some(GeneralPurposeRegister::Rcx)
+        );
+
+        let lmsw = VmxExitQualificationMovCr::from_raw((3 << 4) | (1 << 6) | (0x40 << 16));
+
+        assert_eq!(
+            lmsw.access_type(),
+            VmxExitQualificationAccessType::Lmsw
+        );
+        assert!(lmsw.lmsw_operand_from_memory());
+        assert_eq!(lmsw.lmsw_source_data(), 0x40);
+        assert_eq!(lmsw.control_register(), None);
+        assert_eq!(lmsw.general_purpose_register(), None);
+    }
+
+    #[test]
+    fn exit_interruption_information_decodes_fields() {
+        let info = VmxExitInterruptionInformation::from_raw(0x8000_0E03);
+
+        assert_eq!(info.vector(), 3);
+        assert_eq!(info.interruption_type(), 6);
+        assert!(info.deliver_error_code());
+        assert!(info.valid());
     }
 }
 

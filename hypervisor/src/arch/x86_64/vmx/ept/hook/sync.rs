@@ -93,7 +93,7 @@ pub(crate) fn bump_generation() -> u32 {
     generation
 }
 
-/// 某个 vCPU 应用某一代时，每个槽位/页只打一次失败日志，避免刷屏。
+/// 某个 vCPU 应用某一代时，只打第一条页状态写入失败日志，避免刷屏。
 static LAST_LOGGED: [AtomicU32; MAX_CPUS] = [const { AtomicU32::new(0) }; MAX_CPUS];
 
 /// 记录一次 `apply_pending` 的页状态写入失败（每个 vCPU 每代只打一次）。

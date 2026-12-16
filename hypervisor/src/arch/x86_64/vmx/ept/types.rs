@@ -167,3 +167,52 @@ impl Eptp {
         Self((pfn << 12) | (Self::PAGE_WALK_LENGTH_4 << 3) | MemoryType::WriteBack as u64)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eptp_encodes_4_level_writeback_root() {
+        let eptp = Eptp::from_pfn(0x12345);
+
+        assert_eq!(eptp.pfn(), 0x12345);
+        assert_eq!(eptp.page_walk_length(), Eptp::PAGE_WALK_LENGTH_4);
+        assert_eq!(eptp.memory_type(), MemoryType::WriteBack as u8);
+        assert_eq!(eptp.as_raw(), (0x12345 << 12) | (3 << 3) | 6);
+    }
+
+    #[test]
+    fn pte_layout_encodes_permissions_memory_type_and_pfn() {
+        let pte = EptPte::from_raw(
+            1 | (1 << 2) | ((MemoryType::WriteBack as u64) << 3) | (0xABCDE << 12),
+        );
+
+        assert!(pte.read());
+        assert!(!pte.write());
+        assert!(pte.execute());
+        assert_eq!(pte.memory_type(), MemoryType::WriteBack as u8);
+        assert_eq!(pte.pfn(), 0xABCDE);
+
+        let mut writable = EptPte::new();
+        writable.set_write(true);
+        writable.set_pfn(0x42);
+        assert_eq!(writable.as_raw(), (1 << 1) | (0x42 << 12));
+    }
+
+    #[test]
+    fn pde_2mb_large_page_flag_and_table_reinterpretation() {
+        let mut large = EptPde2mb::new();
+        large.set_large_page(true);
+        large.set_memory_type(MemoryType::WriteBack as u8);
+        large.set_pfn(0x400);
+
+        assert!(large.large_page());
+        assert_eq!(large.pfn(), 0x400);
+        assert_eq!(large.memory_type(), MemoryType::WriteBack as u8);
+
+        let table = EptPde::from_raw((1 << 1) | (0x400 << 12));
+        assert_eq!(table.pfn(), 0x400);
+        assert!(table.write());
+    }
+}

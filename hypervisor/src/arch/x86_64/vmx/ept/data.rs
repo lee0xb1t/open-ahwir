@@ -242,7 +242,9 @@ impl EptData {
             }
         }
 
-        self.split_pde(phys)?;
+        if force_split {
+            self.split_pde(phys)?;
+        }
 
         let pdes = unsafe { table_mut::<EptPde2mb>(self.pdpts[index.pml4][index.pdpt].pfn()) };
         let pt = unsafe { table_mut::<EptPte>(pdes[index.pd].as_table().pfn()) };
@@ -296,7 +298,8 @@ impl EptData {
             return Err(HvError::InvalidPrameters);
         }
 
-        let pdes = self.pd_table(index.pml4, index.pdpt)?;        let pde = &mut pdes[index.pd];
+        let pdes = self.pd_table(index.pml4, index.pdpt)?;
+        let pde = &mut pdes[index.pd];
 
         if !pde.large_page() {
             return Ok(());
