@@ -481,7 +481,7 @@ pub fn set_one_shot(va: u64, one_shot: bool) -> u32 {
 /// 安装用户断点分两步就是靠它：先 `install` 只把各核 leaf 切到 clean 视图，
 /// 驱动对每个核调一次这里，全部切完之后才 `commit_byte_patch` 写 `0xCC`。
 pub fn sync_now(cpu_id: u32, vmx: &mut VmxVcpu) {
-    sync::sync(cpu_id, vmx);
+    let _ = sync::sync(cpu_id, vmx);
 }
 
 /// 把所有核的 clean 视图准备好之后，真正把 `0xCC` 写进真实页。

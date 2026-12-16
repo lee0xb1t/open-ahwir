@@ -3,17 +3,17 @@ use super::page::write_page_state;
 use super::super::state;
 
 #[inline]
-pub fn sync(cpu_id: u32, vmx: &mut VmxVcpu) {
+pub fn sync(cpu_id: u32, vmx: &mut VmxVcpu) -> bool {
     let generation = GENERATION.load(Ordering::Acquire);
     let Some(applied) = APPLIED.get(cpu_id as usize) else {
-        return;
+        return false;
     };
 
     if applied.load(Ordering::Acquire) == generation {
-        return;
+        return true;
     }
 
-    sync_slow(cpu_id, vmx, generation);
+    sync_slow(cpu_id, vmx, generation)
 }
 
 #[cold]
@@ -21,9 +21,9 @@ fn sync_slow(
     cpu_id: u32,
     vmx: &mut VmxVcpu,
     generation: u32,
-) {
+) -> bool {
     let mut table = HOOKS.lock();
-    apply_pending_logged(cpu_id, vmx, &mut table, generation);
+    apply_pending_logged(cpu_id, vmx, &mut table, generation)
 }
 
 pub(crate) fn bump_generation() -> u32 {
@@ -147,6 +147,6 @@ pub(crate) fn apply_pending_logged(
     vmx: &mut VmxVcpu,
     table: &mut [HookSlot; MAX_HOOKS],
     generation: u32,
-) {
-    let _ = apply_pending(cpu_id, vmx, table, generation);
+) -> bool {
+    apply_pending(cpu_id, vmx, table, generation).is_ok()
 }

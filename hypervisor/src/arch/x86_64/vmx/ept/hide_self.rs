@@ -59,15 +59,18 @@ pub fn hide(vmx: &mut VmxVcpu, cpu_id: u32) -> Result<u32, HookError> {
 /// 快路径只做一次 generation 比较；`#[inline]` 让它在 exit 桩里展开，
 /// 避免每次退出都为一个“已同步”判断付出函数调用开销。
 #[inline]
-pub fn sync(cpu_id: u32, vmx: &mut VmxVcpu) {
+pub fn sync(cpu_id: u32, vmx: &mut VmxVcpu) -> bool {
     let generation = GENERATION.load(Ordering::Acquire);
 
     if generation == 0 || vmx.hide_self_generation == generation {
-        return;
+        return true;
     }
 
     if apply(vmx, cpu_id).is_ok() {
         vmx.hide_self_generation = generation;
+        true
+    } else {
+        false
     }
 }
 

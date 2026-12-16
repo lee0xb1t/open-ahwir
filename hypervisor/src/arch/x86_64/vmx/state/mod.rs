@@ -263,10 +263,10 @@ impl VmxVcpu {
     /// 做别的事. 真正重算只在别的核改过 MTRR 之后发生一次.
     #[cfg(feature = "vmx-ept")]
     #[inline]
-    pub fn sync_ept_memory_types(&mut self) {
+    pub fn sync_ept_memory_types(&mut self) -> bool {
         let generation = ept::memory_type_generation();
         if self.ept_generation == generation {
-            return;
+            return true;
         }
 
         let cache_disable = vmcs::guest::Cr0::read_effective()
@@ -281,8 +281,10 @@ impl VmxVcpu {
 
         if let Err(error) = self.ept.flush() {
             klog!("diag: EPT memory-type INVEPT failed: {error}");
+            false
         } else {
             self.ept_generation = generation;
+            true
         }
     }
 
@@ -299,11 +301,13 @@ impl VmxVcpu {
             return;
         }
 
-        self.sync_ept_memory_types();
-        ept::hook::sync(cpu_id, self);
-        ept::hide_self::sync(cpu_id, self);
+        let ept_memory_types_ok = self.sync_ept_memory_types();
+        let hooks_ok = ept::hook::sync(cpu_id, self);
+        let hide_self_ok = ept::hide_self::sync(cpu_id, self);
 
-        self.exit_sync_generation = generation;
+        if ept_memory_types_ok && hooks_ok && hide_self_ok {
+            self.exit_sync_generation = generation;
+        }
     }
 
     pub fn setup(&mut self, host: &HostState, vcpu: *const Vcpu) -> HvResult<()> {
