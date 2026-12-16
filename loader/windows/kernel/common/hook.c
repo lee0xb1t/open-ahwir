@@ -239,47 +239,9 @@ NoumenEptProcessExitNotify(
 }
 
 //
-// 驱动自用的内核 VA hook 安装/移除：不做 MDL 锁页，也不登记 r3 记录。
-// origin 页和 NtCreateFile 本身都是内核地址，只需要处理器选择 + VMCALL。
+// 驱动自用的内核 VA hook 移除：不做 MDL 锁页，也不登记 r3 记录。安装统一走
+// hook.h 中的 NoumenHookInstall* 公共入口。
 //
-static
-NTSTATUS
-NoumenEptKernelHook(
-    _In_ UINT64 VirtualAddress,
-    _In_ ULONG Kind,
-    _In_ UINT64 Handler,
-    _In_ UINT64 Trampoline,
-    _In_ ULONG Processor,
-    _Out_ PUINT64 Reply,
-    _Out_opt_ PULONG ActualProcessor
-    )
-{
-    KAFFINITY previousAffinity;
-    ULONG cpu = 0;
-    NTSTATUS status;
-
-    status = NoumenHypervisorBeginHypercall(Processor, &previousAffinity, &cpu);
-
-    if (!NT_SUCCESS(status)) {
-        return status;
-    }
-
-    *Reply = NoumenHypercallHookInstall(
-        g_NoumenHypervisor.HypercallKey,
-        VirtualAddress,
-        Kind,
-        Handler,
-        Trampoline);
-
-    NoumenHypervisorEndHypercall(previousAffinity);
-
-    if (ActualProcessor != NULL) {
-        *ActualProcessor = cpu;
-    }
-
-    return STATUS_SUCCESS;
-}
-
 static
 NTSTATUS
 NoumenEptKernelUnhook(
@@ -1934,9 +1896,11 @@ _NoumenHypervisorHookNtCreateFile(
 //
 // 安装顺序：
 //   1. 分配/复用 origin 页（NonPagedPool，一整页）；
-//   2. 先用 Hide hook 把该页的数据视图映射到全 0 页（执行仍走真实页）；
-//   3. 再装 DETOUR_TRAMPOLINE：hypervisor 把被覆盖的指令 + 跳回
-//      NtCreateFile+stolen 写进 origin，把目标页 fake 副本入口写成跳 proxy；
+//   2. 先用 NoumenHookInstallHide 把 origin/Trampoline 页的数据视图映射到
+//      全 0 页（执行仍走真实页）；Handler 是驱动正常代码，不能隐藏；
+//   3. 再用 NoumenHookInstallDetourTrampoline 装 proxy hook：hypervisor 把
+//      被覆盖的指令 + 跳回 NtCreateFile+stolen 写进 Trampoline，把目标页
+//      fake 副本入口写成跳 Handler；
 //   4. 清空命中日志，标记 Installed。
 //
 // 移除顺序反过来，并且要等所有核 retire、origin 里的调用全部退出，才释放页。
@@ -1954,11 +1918,12 @@ NoumenEptProxyHookInstall(
     UINT64 ntcf = 0;
     UINT64 origin = 0;
     UINT64 originRaw = 0;
-    UINT64 hideReply = 0;
     UINT64 hookReply = 0;
     UINT64 ignoredReply = 0;
     ULONG cpu = 0;
     ULONG ignoredCpu = 0;
+    NOUMEN_HOOK_RESULT hideResult = { 0 };
+    NOUMEN_HOOK_RESULT hookResult = { 0 };
     BOOLEAN hideInstalled = FALSE;
     BOOLEAN hideRemoved = FALSE;
 
@@ -2062,28 +2027,29 @@ NoumenEptProxyHookInstall(
     KeReleaseMutex(&g_EptLock, FALSE);
 
     //
-    // 1) 先把 origin 页藏起来（数据读全 0、执行真实页）。即使这一步之后
-    //    安装失败，也只需要把 Hide hook 撤掉。
+    // 1) 先把 origin/Trampoline 页藏起来（数据读全 0、执行真实页）。
+    //    Handler 是驱动正常代码，不能隐藏；只有只供 hypervisor 写入和 CPU
+    //    执行的 Trampoline/origin 页可以隐藏。即使这一步之后安装失败，也
+    //    只需要把 Hide hook 撤掉。
     //
-    status = NoumenEptKernelHook(
+    status = NoumenHookInstallHide(
         origin,
-        NOUMEN_HOOK_KIND_HIDE,
-        0,
         0,
         Processor,
-        &hideReply,
-        &cpu);
+        &hideResult);
 
     if (!NT_SUCCESS(status)) {
         goto Failed;
     }
 
-    if (hideReply != 0) {
+    cpu = hideResult.Processor;
+
+    if (hideResult.Reply != 0) {
         //
         // hypervisor 拒绝了 Hide（例如槽位/内存不足）。传输本身成功，把
         // HookError 放进 Reply，让 uapp 显示具体原因。
         //
-        hookReply = hideReply;
+        hookReply = hideResult.Reply;
         status = STATUS_SUCCESS;
         goto Failed;
     }
@@ -2091,16 +2057,16 @@ NoumenEptProxyHookInstall(
     hideInstalled = TRUE;
 
     //
-    // 2) 装 proxy hook。hypervisor 在这里写 origin。
+    // 2) 用公共 DetourTrampoline 接口装 proxy hook。Handler 是
+    //    NoumenNtCreateFileHandler（不能隐藏），Trampoline 是上面隐藏的
+    //    origin 页（可以隐藏）；hypervisor 在这里把 origin 写进 Trampoline。
     //
-    status = NoumenEptKernelHook(
+    status = NoumenHookInstallDetourTrampoline(
         VirtualAddress,
-        NOUMEN_HOOK_KIND_DETOUR_TRAMPOLINE,
-        g_Ept.Proxy,
-        origin,
+        (NOUMEN_HOOK_HANDLER)(ULONG_PTR)g_Ept.Proxy,
+        (NOUMEN_HOOK_TRAMPOLINE)(ULONG_PTR)origin,
         Processor,
-        &hookReply,
-        &cpu);
+        &hookResult);
 
     if (!NT_SUCCESS(status)) {
         if (NT_SUCCESS(
@@ -2111,6 +2077,9 @@ NoumenEptProxyHookInstall(
 
         goto Failed;
     }
+
+    cpu = hookResult.Processor;
+    hookReply = hookResult.Reply;
 
     if (hookReply != 0) {
         if (NT_SUCCESS(

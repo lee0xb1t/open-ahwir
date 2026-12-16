@@ -118,6 +118,11 @@ deviceio/command.c
 - `NoumenHookInstallDetourTrampoline` 把调用方提供的 kernel handler 和 origin
   trampoline 页直接传给 hypervisor；命令 9 的历史 `DETOUR_TRAMPOLINE` 仍走
   驱动内置 NtCreateFile proxy 的内部路径。命令 9/13/14 的请求/响应布局未变。
+- deviceio 的命令 14（NtCreateFile/VMX proxy）在
+  `NoumenEptProxyHookInstall` 中使用公共接口：先用 `NoumenHookInstallHide`
+  隐藏 origin/Trampoline 页，再用 `NoumenHookInstallDetourTrampoline` 安装
+  proxy hook。`NoumenNtCreateFileHandler` 作为 Handler 位于驱动正常代码页，
+  不能隐藏；只有只供 hypervisor 写入和 CPU 执行的 origin 页可以隐藏。
 - hook 实现（锁页记录、NtCreateFile 日志与 handler、EPT proxy、SVM 锁页）从
   `hypervisor.c` 移到 `hook.c`，`hypervisor.c` 只保留初始化、Stop、卸载时的
   生命周期调用；两个文件共享的声明集中在 `hypervisor_internal.h`。
@@ -138,3 +143,103 @@ deviceio/command.c
   `test-mem-core.py` 6 项通过；
 - 未执行硬件加载和真实 VMX/SVM 虚拟化验证，仍需要按 hypervisor 文档在目标机器
   上验收 hook 命中、移除和 Stop 清理路径。
+
+## 7. `NoumenHookInstallDetourTrampoline` 示例
+
+下面的示例 hook 一个内核函数 `TargetFunction(PVOID Context, ULONG Value)`：
+`Handler` 是代理函数，`Trampoline` 是驱动分配的 origin 页。代理函数必须按
+原函数调用约定声明；它通过普通函数调用进入 Trampoline，由 origin 执行被覆盖
+的原入口指令后跳回目标函数，原函数返回时再回到代理函数。
+
+```c
+typedef NTSTATUS (NTAPI *PFN_TARGET_FUNCTION)(PVOID Context, ULONG Value);
+
+static NOUMEN_HOOK_TRAMPOLINE g_Trampoline;
+
+//
+// 目标函数入口的替换函数。它不是 hypervisor 回调：fake 页入口直接跳到这里。
+// 不能隐藏这个函数所在页，否则正常代码页的数据读会变成全 0。
+//
+static
+NTSTATUS
+NTAPI
+TargetProxy(
+    _In_ PVOID Context,
+    _In_ ULONG Value
+    )
+{
+    PFN_TARGET_FUNCTION original;
+
+    // 这里可以记录参数或修改值。
+    original = (PFN_TARGET_FUNCTION)(ULONG_PTR)g_Trampoline;
+
+    if (original == NULL) {
+        return STATUS_UNSUCCESSFUL;
+    }
+
+    // origin 内容是 stolen 原指令 + jmp TargetFunction+stolen。
+    // 原函数 ret 时返回这里的调用点，再把返回值交给原始调用者。
+    return original(Context, Value);
+}
+
+static
+NTSTATUS
+InstallTargetHook(
+    _In_ PVOID TargetFunction,
+    _In_ PVOID OriginPage,
+    _In_ ULONG Processor
+    )
+{
+    NOUMEN_HOOK_RESULT hideResult;
+    NOUMEN_HOOK_RESULT hookResult;
+    NTSTATUS status;
+
+    //
+    // OriginPage 必须是 NonPagedPool 的、页对齐的可执行内核页，且在
+    // hypervisor direct-map 范围内。隐藏它只影响数据视图：执行仍走真实页，
+    // guest 数据读看到全 0，无法读取或修改 hypervisor 写进去的 origin 代码。
+    //
+    g_Trampoline = (NOUMEN_HOOK_TRAMPOLINE)OriginPage;
+
+    status = NoumenHookInstallHide(
+        (UINT64)(ULONG_PTR)OriginPage,
+        0,                                  // 内核地址
+        Processor,
+        &hideResult);
+
+    if (!NT_SUCCESS(status) || hideResult.Reply != 0) {
+        return NT_SUCCESS(status) ? STATUS_UNSUCCESSFUL : status;
+    }
+
+    //
+    // Handler = TargetProxy（内核正常代码页，不能隐藏）。
+    // Trampoline = OriginPage（可以隐藏的 origin 页）。
+    //
+    status = NoumenHookInstallDetourTrampoline(
+        (UINT64)(ULONG_PTR)TargetFunction,
+        (NOUMEN_HOOK_HANDLER)TargetProxy,
+        (NOUMEN_HOOK_TRAMPOLINE)OriginPage,
+        Processor,
+        &hookResult);
+
+    if (!NT_SUCCESS(status) || hookResult.Reply != 0) {
+        NOUMEN_HOOK_RESULT removeHide;
+
+        (VOID)NoumenHookRemove(
+            (UINT64)(ULONG_PTR)OriginPage,
+            0,
+            Processor,
+            &removeHide);
+
+        return NT_SUCCESS(status) ? STATUS_UNSUCCESSFUL : status;
+    }
+
+    return STATUS_SUCCESS;
+}
+```
+
+卸载时先 `NoumenHookRemove(TargetFunction, ...)` 移除 detour，等待所有在线核
+retire 且已经进入 origin 的调用退出，再用 `NoumenHookRemove(OriginPage, ...)`
+移除 Hide hook，最后才能释放 `OriginPage`。`NoumenNtCreateFileHandler` 在
+`hook.c` 中的实现就是这个流程的完整版本，并额外用 `InFlight`/`Closing` 保护
+origin 页的释放时机。

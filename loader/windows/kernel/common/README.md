@@ -75,7 +75,8 @@ if (!NT_SUCCESS(status) || result.Reply != 0) {
 - `NoumenHookInstallDetourInternal`：内核地址内部 trampoline detour；
 - `NoumenHookInstallHide`：隐藏指定页的数据视图（内核/用户地址）；
 - `NoumenHookInstallDetourTrampoline`：调用方提供 kernel handler 与 origin
-  trampoline 页的 detour；
+  trampoline 页的 detour；Handler 是代理函数入口，必须保持正常可见/可执行，
+  不能隐藏；Trampoline 是 origin 页，可以用 `NoumenHookInstallHide` 隐藏；
 - `NoumenHookInstallUserBreakpoint`：用户态 EPT 原生断点；
 - `NoumenHookRemove`：按 VA 移除上述 hook。
 

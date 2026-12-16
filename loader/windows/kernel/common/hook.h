@@ -89,13 +89,19 @@ NoumenHookInstallHide(
 //   原调用约定直接执行该函数，因此 Handler 必须自行保存需要保存的寄存器，
 //   在合适的时机通过普通函数调用进入 Trampoline 执行被覆盖的原指令，再把
 //   原函数的返回值返回给调用者。必须是已映射的内核高半区地址，不能为空。
+//   Handler 所在页不能使用 NoumenHookInstallHide 隐藏：它属于正常的驱动/内核
+//   代码路径，必须保持数据可见和正常执行；隐藏该页会把数据读变成全 0 并
+//   触发 Hide 页状态机，破坏 proxy 本身或其它调用方。
 // Trampoline：
 //   内核态可执行、非分页的 origin 页基址。hypervisor 会把被覆盖的原指令
 //   和一条跳回 `VirtualAddress + stolen_len` 的绝对跳转写到该页；hypercall
 //   HOOK_INSTALL(5) 的 R10 参数。它由 Handler 通过普通 call 进入：origin
 //   执行完被覆盖的原指令后跳回目标函数继续执行，原函数 ret 时返回到 Handler，
 //   再由 Handler 返回给原始调用者。页内空间必须足够容纳原指令和跳转，且不能
-//   在 hook 存活期间被释放。
+//   在 hook 存活期间被释放。Trampoline 页可以使用 NoumenHookInstallHide 隐藏：
+//   hypervisor 只通过执行视图运行该页，数据读看到全 0，guest 无法读取或修改
+//   被写进页里的原始指令；移除 detour 后应先移除 Hide hook，再等所有核 retire
+//   且 origin 内调用退出后释放该页。
 // Processor：
 //   执行 VMCALL 的处理器，取值与 NoumenHookInstallDetourInternal 相同。
 // Result：
