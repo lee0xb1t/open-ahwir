@@ -186,8 +186,7 @@ NoumenHandleSvmHook(
 {
     const NOUMEN_SVM_HOOK_REQUEST *request;
     NOUMEN_EPT_HOOK_RESPONSE *response;
-    UINT64 reply = 0;
-    ULONG processor = 0;
+    NOUMEN_HOOK_RESULT result;
     NTSTATUS status;
 
     if (InputLength < sizeof(NOUMEN_SVM_HOOK_REQUEST)) {
@@ -202,24 +201,35 @@ NoumenHandleSvmHook(
     response = (NOUMEN_EPT_HOOK_RESPONSE *)Output;
     *Written = 0;
 
-    status = NoumenHypervisorSvmHook(
-        request->VirtualAddress,
-        request->Handler,
-        request->Trampoline,
-        request->Method,
-        request->Kind,
-        request->Remove != 0,
-        request->Processor,
-        request->ProcessId,
-        &reply,
-        &processor);
+    if (request->Method > NOUMEN_SVM_METHOD_NPT_HOOK ||
+        request->Kind > NOUMEN_HOOK_KIND_USER_BREAKPOINT) {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    if (request->Remove != 0) {
+        status = NoumenHookRemoveSvm(
+            request->VirtualAddress,
+            request->Processor,
+            request->ProcessId,
+            &result);
+    } else {
+        status = NoumenHookInstallSvm(
+            request->VirtualAddress,
+            request->Handler,
+            request->Trampoline,
+            request->Method,
+            request->Kind,
+            request->Processor,
+            request->ProcessId,
+            &result);
+    }
 
     if (!NT_SUCCESS(status)) {
         return status;
     }
 
-    response->Reply = reply;
-    response->Processor = processor;
+    response->Reply = result.Reply;
+    response->Processor = result.Processor;
     response->Reserved = 0;
     *Written = sizeof(*response);
 
@@ -598,8 +608,7 @@ NoumenHandleEptHook(
 {
     const NOUMEN_EPT_HOOK_REQUEST *request;
     PNOUMEN_EPT_HOOK_RESPONSE response;
-    UINT64 reply;
-    ULONG processor;
+    NOUMEN_HOOK_RESULT result;
     NTSTATUS status;
 
     *Written = 0;
@@ -620,24 +629,35 @@ NoumenHandleEptHook(
         return STATUS_INVALID_PARAMETER;
     }
 
-    status = NoumenHypervisorEptHook(
-        request->VirtualAddress,
-        request->Kind,
-        request->Remove != 0,
-        request->Processor,
-        request->ProcessId,
-        request->Handler,
-        request->Trampoline,
-        &reply,
-        &processor);
+    // 与旧 NoumenHypervisorEptHook 一致：硬件断点 kind 已移除，安装和移除
+    // 都明确返回不支持，而不是落到 remove 分支。
+    if (request->Kind == NOUMEN_HOOK_KIND_BREAKPOINT) {
+        return STATUS_NOT_SUPPORTED;
+    }
+
+    if (request->Remove != 0) {
+        status = NoumenHookRemoveEpt(
+            request->VirtualAddress,
+            request->Processor,
+            request->ProcessId,
+            &result);
+    } else {
+        status = NoumenHookInstallEpt(
+            request->VirtualAddress,
+            request->Kind,
+            request->Processor,
+            request->ProcessId,
+            request->Handler,
+            &result);
+    }
 
     if (!NT_SUCCESS(status)) {
         return status;
     }
 
     response = (PNOUMEN_EPT_HOOK_RESPONSE)Output;
-    response->Reply = reply;
-    response->Processor = processor;
+    response->Reply = result.Reply;
+    response->Processor = result.Processor;
     response->Reserved = 0;
 
     *Written = sizeof(NOUMEN_EPT_HOOK_RESPONSE);
@@ -802,13 +822,17 @@ NoumenHandleHookNtCreateFile(
         maxRecords = request->MaxRecords;
     }
 
-    status = NoumenHypervisorHookNtCreateFile(
-        request->Action,
-        request->Processor,
-        maxRecords,
-        response,
-        (PNOUMEN_NT_CREATE_FILE_LOG)(response + 1),
-        &count);
+    if (request->Action == NOUMEN_NTCF_ACTION_READ_LOG) {
+        status = NoumenHookReadNtCreateFileLog(
+            maxRecords,
+            response,
+            (PNOUMEN_NT_CREATE_FILE_LOG)(response + 1),
+            &count);
+    } else if (request->Action == NOUMEN_NTCF_ACTION_INSTALL) {
+        status = NoumenHookInstallNtCreateFile(request->Processor, response);
+    } else {
+        status = NoumenHookRemoveNtCreateFile(request->Processor, response);
+    }
 
     if (!NT_SUCCESS(status)) {
         return status;
