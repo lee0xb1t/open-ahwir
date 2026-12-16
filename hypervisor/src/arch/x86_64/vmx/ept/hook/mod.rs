@@ -112,6 +112,48 @@ impl Borrow<HookEntry> for HookSlot {
 static HOOKS: sync_lock::Mutex<[HookSlot; MAX_HOOKS]> =
     sync_lock::Mutex::new([const { HookSlot::empty() }; MAX_HOOKS]);
 
+//
+// EPT violation 热路径的无锁页查找缓存。
+//
+// EPT violation 到达时先扫描这里的每槽主/次页标记，没有命中就直接返回，
+// 不拿全局 HOOKS 锁；命中后再拿锁并校验真实 entry（防止槽位复用竞态）。
+// 值 0 表示空槽位，页 GPA + 1 作为标记（GPA 在直接映射范围内，不会溢出）。
+//
+static PAGE_MARKERS: [AtomicU64; MAX_HOOKS * 2] =
+    [const { AtomicU64::new(0) }; MAX_HOOKS * 2];
+
+pub(crate) fn publish_page_markers(index: usize, entry: &HookEntry) {
+    let base = index * 2;
+
+    if let Some(marker) = PAGE_MARKERS.get(base) {
+        marker.store(entry.page_gpa + 1, Ordering::Release);
+    }
+
+    if let Some(marker) = PAGE_MARKERS.get(base + 1) {
+        let second = if entry.page_count > 1 && entry.page2_gpa != 0 {
+            entry.page2_gpa + 1
+        } else {
+            0
+        };
+
+        marker.store(second, Ordering::Release);
+    }
+}
+
+pub(crate) fn lookup_page_marker(page_gpa: u64) -> Option<usize> {
+    let wanted = page_gpa + 1;
+
+    for index in 0..MAX_HOOKS {
+        if PAGE_MARKERS[index * 2].load(Ordering::Acquire) == wanted
+            || PAGE_MARKERS[index * 2 + 1].load(Ordering::Acquire) == wanted
+        {
+            return Some(index);
+        }
+    }
+
+    None
+}
+
 static GENERATION: AtomicU32 = AtomicU32::new(1);
 
 static APPLIED: [AtomicU32; MAX_CPUS] = [const { AtomicU32::new(0) }; MAX_CPUS];
@@ -145,19 +187,6 @@ pub fn all_retired() -> bool {
     true
 }
 
-
-static BREAKPOINT_CPU: AtomicU32 = AtomicU32::new(u32::MAX);
-
-// owner 变化只重写断点页，不重刷 detour/hide。
-static BREAKPOINT_GENERATION: AtomicU32 = AtomicU32::new(0);
-
-const BREAKPOINT_ANY_CPU: u32 = u32::MAX;
-
-fn breakpoint_owner(cpu_id: u32) -> bool {
-    let owner = BREAKPOINT_CPU.load(Ordering::Acquire);
-
-    owner == BREAKPOINT_ANY_CPU || owner == cpu_id
-}
 
 /// 用户断点 INT3 自旋等待的等待项。
 ///
@@ -194,8 +223,8 @@ pub(crate) enum WaitNote {
     Filtered,
     /// 拿不到命中线程的 ETHREAD。
     NoThread,
-    /// 断点已移除，或不在 owner CPU 上。
-    NotOwner,
+    /// 断点已移除。
+    Removed,
     /// 别的线程命中了单步留下的一次性断点（只单步放行，不建等待项）。
     TempOtherThread,
 }
@@ -207,7 +236,7 @@ impl WaitNote {
             WaitNote::OtherThread => "skip: other thread hit user breakpoint",
             WaitNote::Filtered => "skip: thread filter mismatch",
             WaitNote::NoThread => "skip: cannot get current thread ETHREAD",
-            WaitNote::NotOwner => "skip: non-owner CPU or breakpoint removed",
+            WaitNote::Removed => "skip: breakpoint removed",
             WaitNote::TempOtherThread => "skip: single-step one-shot hit by another thread",
         }
     }
@@ -507,16 +536,12 @@ pub fn restore_patched_bytes() -> usize {
     restored
 }
 
+/// 设置用户断点的等待超时（毫秒）。已在等待的项保留原截止时间。
 ///
-/// * `timeout_ms == 0`：恢复默认 [`DEFAULT_TIMEOUT_MS`]；
-/// * `timeout_ms == -1`（[`INFINITE_TIMEOUT`]）：无限等待，只由 ACK、
-///   移除 hook 或 owner 变化放行；
-/// * 其它值按 [`MAX_TIMEOUT_MS`] 截断。
-///
-/// 已经在等待的项保留原 deadline；要立刻让它们重新计时就移除/重装断点。
-/// 设置用户断点的等待超时；`0` 恢复默认（1000 ms），`-1` 无限。
-///
-/// 已经在等待的项保留原 deadline；要立刻让它们重新计时就移除/重装断点。
+/// * `0`：恢复默认值 `DEFAULT_TIMEOUT_MS`；
+/// * `u64::MAX`（`INFINITE_TIMEOUT`）：无限等待，只由 ACK、
+///   移除 hook 放行；
+/// * 其他值以 `MAX_TIMEOUT_MS` 为上限。
 pub fn set_wait_timeout(timeout_ms: u64) -> u32 {
     let timeout = if timeout_ms == 0 {
         DEFAULT_TIMEOUT_MS
@@ -528,31 +553,18 @@ pub fn set_wait_timeout(timeout_ms: u64) -> u32 {
 
     WAIT_TIMEOUT_MS.store(timeout, Ordering::Release);
 
-    // owner 直接决定断点在哪个核上生效：owner 绑到别的核时，目标线程所在的核
-    // 根本不会命中，等待也就无从谈起。把 owner 和 TSC 频率一起打进日志。
-    let owner = BREAKPOINT_CPU.load(Ordering::Acquire);
     let tsc_hz = crate::arch::x86_64::tsc::tsc_hz();
     let pending = WAITS.lock().len();
 
     if timeout == INFINITE_TIMEOUT {
         klog!(
-            "breakpoint wait: timeout=infinite owner={} tsc_hz={} pending={pending}",
-            if owner == BREAKPOINT_ANY_CPU {
-                "any"
-            } else {
-                "one-cpu"
-            },
+            "breakpoint wait: timeout=infinite tsc_hz={} pending={pending}",
             tsc_hz
         );
     } else {
         klog!(
-            "breakpoint wait: timeout={}ms owner={} tsc_hz={} pending={pending}",
+            "breakpoint wait: timeout={}ms tsc_hz={} pending={pending}",
             timeout,
-            if owner == BREAKPOINT_ANY_CPU {
-                "any"
-            } else {
-                "one-cpu"
-            },
             tsc_hz
         );
     }

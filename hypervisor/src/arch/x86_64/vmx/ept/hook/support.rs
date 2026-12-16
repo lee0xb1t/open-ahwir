@@ -232,7 +232,7 @@ pub(crate) fn poke_breakpoint_bytes(entry: &HookEntry) {
         (copy2_pte >> 12) << 12
     };
 
-    let count = if entry.kind.is_breakpoint() {
+    let count = if entry.kind.is_user_breakpoint() {
         entry.offset_count as usize
     } else {
         1

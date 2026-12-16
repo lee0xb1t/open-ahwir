@@ -179,6 +179,7 @@ fn install_new_slot(
         fake2,
         trampoline: trampoline_page,
     };
+    publish_page_markers(index, &table[index].entry);
 
     apply_pending_logged(cpu_id, vmx, table, generation);
 
@@ -251,11 +252,6 @@ fn log_installed(
     page2_gpa: u64,
 ) {
     match kind {
-        HookKind::Breakpoint => klog!(
-            "EPT breakpoint installed: va={:#x} gpa={:#x}",
-            table[index].page_va + target.offset as u64,
-            target.page_gpa
-        ),
         HookKind::UserBreakpoint => klog!(
             "user breakpoint installed: va={:#x} gpa={:#x} slot={index} orig_pfn={:#x} fake_pfn={:#x} \
              cr3={:#x} (byte patch; stops on INT3 and waits for debugger)",

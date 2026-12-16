@@ -35,8 +35,6 @@ impl HookError {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HookKind {
-    /// 隐藏 `0xCC` + 恢复原页 + MTF 单步（内核/用户地址都可以）。
-    Breakpoint = 0,
     DetourInternal = 1,
     Hide = 2,
     DetourTrampoline = 3,
@@ -49,7 +47,9 @@ impl TryFrom<u32> for HookKind {
 
     fn try_from(value: u32) -> Result<Self, Self::Error> {
         match value {
-            0 => Ok(Self::Breakpoint),
+            // Kind 0（旧的普通断点）已移除；保留数值并返回 Unsupported 以
+            // 保持 hypercall ABI 的行为。
+            0 => Err(HookError::Unsupported),
             1 => Ok(Self::DetourInternal),
             2 => Ok(Self::Hide),
             3 => Ok(Self::DetourTrampoline),
@@ -62,11 +62,6 @@ impl TryFrom<u32> for HookKind {
 impl HookKind {
     pub const fn has_detour_trampoline(self) -> bool {
         matches!(self, Self::DetourInternal)
-    }
-
-    /// 两种断点共用同一套页状态机（fake page + `0xCC`、owner、RealDataOnly/RealPassthrough）。
-    pub const fn is_breakpoint(self) -> bool {
-        matches!(self, Self::Breakpoint | Self::UserBreakpoint)
     }
 
     /// INT3 自旋等待只对用户态断点成立。
@@ -209,7 +204,7 @@ impl HookEntry {
     pub const fn empty() -> Self {
         Self {
             active: false,
-            kind: HookKind::Breakpoint,
+            kind: HookKind::UserBreakpoint,
             page_gpa: 0,
             page_va: 0,
             cr3: 0,
@@ -437,10 +432,12 @@ pub fn classify_hide(
 pub fn find_page<T: Borrow<HookEntry>>(entries: &[T], page_gpa: u64) -> Option<usize> {
     entries.iter().position(|slot| {
         let entry = slot.borrow();
-        entry.active
-            && (entry.page_gpa == page_gpa
-                || (entry.page_count > 1 && entry.page2_gpa == page_gpa))
+        entry.active && page_matches(entry, page_gpa)
     })
+}
+
+pub fn page_matches(entry: &HookEntry, page_gpa: u64) -> bool {
+    entry.page_gpa == page_gpa || (entry.page_count > 1 && entry.page2_gpa == page_gpa)
 }
 
 pub fn find_any_page<T: Borrow<HookEntry>>(entries: &[T], page_gpa: u64) -> Option<usize> {
@@ -448,8 +445,7 @@ pub fn find_any_page<T: Borrow<HookEntry>>(entries: &[T], page_gpa: u64) -> Opti
         let entry = slot.borrow();
         let used = entry.active || entry.retired_generation != 0;
 
-        used && (entry.page_gpa == page_gpa
-            || (entry.page_count > 1 && entry.page2_gpa == page_gpa))
+        used && page_matches(entry, page_gpa)
     })
 }
 
@@ -465,8 +461,7 @@ pub fn find_page_or_retired<T: Borrow<HookEntry>>(
         let entry = slot.borrow();
         !entry.active
             && entry.retired_generation != 0
-            && (entry.page_gpa == page_gpa
-                || (entry.page_count > 1 && entry.page2_gpa == page_gpa))
+            && page_matches(entry, page_gpa)
     })
 }
 
@@ -481,7 +476,7 @@ pub fn find_by_va<T: Borrow<HookEntry>>(entries: &[T], va: u64, cr3: u64) -> Opt
         }
 
         let matches = match entry.kind {
-            HookKind::Breakpoint | HookKind::UserBreakpoint => {
+            HookKind::UserBreakpoint => {
                 entry.page_va + (va & PAGE_MASK) == va
                     && entry.has_breakpoint((va & PAGE_MASK) as u16)
             }
@@ -556,7 +551,7 @@ mod tests {
         let mut original = 0x5678 << 12 | 0x7;
         original |= 0b101 << 3; // 内存类型 + IPAT 位
 
-        let mut hook = entry(0x5678_000, HookKind::Breakpoint, 1, 1);
+        let mut hook = entry(0x5678_000, HookKind::UserBreakpoint, 1, 1);
         hook.original_pte = original;
         hook.fake_pfn = 0x9ABC;
 
@@ -574,7 +569,7 @@ mod tests {
         let mut original = 0x5678 << 12 | 0x7;
         original |= 0b110 << 3;
 
-        let mut hook = entry(0x5678_000, HookKind::Breakpoint, 1, 1);
+        let mut hook = entry(0x5678_000, HookKind::UserBreakpoint, 1, 1);
         hook.original_pte = original;
 
         let real = hook.real_data_only_pte();
@@ -629,7 +624,7 @@ mod tests {
 
     #[test]
     fn classify_recognises_the_three_states() {
-        let hook = entry(0x5678_000, HookKind::Breakpoint, 1, 1);
+        let hook = entry(0x5678_000, HookKind::UserBreakpoint, 1, 1);
         let page = hook.page_gpa;
         let fake_pfn = hook.fake_pfn;
 
@@ -716,7 +711,7 @@ mod tests {
 
         assert_eq!(find_free_slot(&entries, 0x1000, 0), Some(0));
 
-        entries[0] = entry(0x1000, HookKind::Breakpoint, 1, 5);
+        entries[0] = entry(0x1000, HookKind::UserBreakpoint, 1, 5);
         retire(&mut entries[0], 6);
 
         assert_eq!(find_free_slot(&entries, 0x1000, 0), Some(0));
@@ -724,7 +719,7 @@ mod tests {
         assert_eq!(find_free_slot(&entries, 0x2000, 0), Some(1));
 
         for (index, slot) in entries.iter_mut().enumerate() {
-            *slot = entry(0x1000 * (index as u64 + 1), HookKind::Breakpoint, 1, 1);
+            *slot = entry(0x1000 * (index as u64 + 1), HookKind::UserBreakpoint, 1, 1);
             retire(slot, 2);
         }
 
@@ -772,11 +767,11 @@ mod tests {
 
         let va = 0x7FF6_0000_1234;
 
-        entries[0] = entry(0x1000, HookKind::Breakpoint, 0x1111, 1);
+        entries[0] = entry(0x1000, HookKind::UserBreakpoint, 0x1111, 1);
         entries[0].page_va = 0x7FF6_0000_1000;
         entries[0].add_breakpoint(0x234);
 
-        entries[1] = entry(0x2000, HookKind::Breakpoint, 0x2222, 1);
+        entries[1] = entry(0x2000, HookKind::UserBreakpoint, 0x2222, 1);
         entries[1].page_va = 0x7FF6_0000_1000;
         entries[1].add_breakpoint(0x234);
 
@@ -806,13 +801,13 @@ mod tests {
     fn page_lookup_prefers_active_and_falls_back_to_retired() {
         let mut entries = [HookEntry::empty(); MAX_HOOKS];
 
-        entries[0] = entry(0x1000, HookKind::Breakpoint, 1, 1);
+        entries[0] = entry(0x1000, HookKind::UserBreakpoint, 1, 1);
         retire(&mut entries[0], 2);
 
         assert_eq!(find_page(&entries, 0x1000), None);
         assert_eq!(find_page_or_retired(&entries, 0x1000), Some(0));
 
-        entries[1] = entry(0x1000, HookKind::Breakpoint, 1, 3);
+        entries[1] = entry(0x1000, HookKind::UserBreakpoint, 1, 3);
 
         assert_eq!(find_page(&entries, 0x1000), Some(1));
         assert_eq!(find_page_or_retired(&entries, 0x1000), Some(1));
@@ -820,7 +815,7 @@ mod tests {
 
     #[test]
     fn sync_arms_new_and_restores_retired() {
-        let mut hook = entry(0x1000, HookKind::Breakpoint, 1, 5);
+        let mut hook = entry(0x1000, HookKind::UserBreakpoint, 1, 5);
 
         assert_eq!(sync_action(&hook, 4, None), SyncAction::Arm);
         assert_eq!(sync_action(&hook, 5, None), SyncAction::None);
@@ -837,7 +832,7 @@ mod tests {
 
     #[test]
     fn lagging_cpu_restores_even_after_reinstall() {
-        let mut hook = entry(0x1000, HookKind::Breakpoint, 1, 12);
+        let mut hook = entry(0x1000, HookKind::UserBreakpoint, 1, 12);
         retire(&mut hook, 13);
 
         assert_eq!(sync_action(&hook, 9, None), SyncAction::Restore);
@@ -847,7 +842,7 @@ mod tests {
 
     #[test]
     fn two_vcpu_generation_sequence() {
-        let mut hook = entry(0x1000, HookKind::Breakpoint, 1, 1);
+        let mut hook = entry(0x1000, HookKind::UserBreakpoint, 1, 1);
         let mut cpu_a = 0u32;
         let mut cpu_b = 0u32;
 
@@ -861,7 +856,7 @@ mod tests {
         assert_eq!(sync_action(&hook, cpu_b, None), SyncAction::Restore);
         cpu_b = 2;
 
-        hook = entry(0x1000, HookKind::Breakpoint, 1, 3);
+        hook = entry(0x1000, HookKind::UserBreakpoint, 1, 3);
         assert_eq!(sync_action(&hook, cpu_a, None), SyncAction::Arm);
         cpu_a = 3;
         assert_eq!(sync_action(&hook, cpu_b, None), SyncAction::Arm);
@@ -885,7 +880,6 @@ mod tests {
 
     #[test]
     fn only_detour_allocates_trampoline_page() {
-        assert!(!HookKind::Breakpoint.has_detour_trampoline());
         assert!(HookKind::DetourInternal.has_detour_trampoline());
         assert!(!HookKind::DetourTrampoline.has_detour_trampoline());
         assert!(!HookKind::Hide.has_detour_trampoline());
@@ -894,17 +888,14 @@ mod tests {
     }
 
     #[test]
-    fn user_breakpoint_is_a_breakpoint_but_only_it_waits() {
+    fn only_user_breakpoint_kind_remains() {
+        assert_eq!(HookKind::try_from(0), Err(HookError::Unsupported));
         assert_eq!(HookKind::try_from(4), Ok(HookKind::UserBreakpoint));
         assert_eq!(HookKind::try_from(5), Err(HookError::InvalidAddress));
 
-        assert!(HookKind::Breakpoint.is_breakpoint());
-        assert!(HookKind::UserBreakpoint.is_breakpoint());
-        assert!(!HookKind::DetourInternal.is_breakpoint());
-        assert!(!HookKind::Hide.is_breakpoint());
-        assert!(!HookKind::DetourTrampoline.is_breakpoint());
-
         assert!(HookKind::UserBreakpoint.is_user_breakpoint());
-        assert!(!HookKind::Breakpoint.is_user_breakpoint());
+        assert!(!HookKind::DetourInternal.is_user_breakpoint());
+        assert!(!HookKind::Hide.is_user_breakpoint());
+        assert!(!HookKind::DetourTrampoline.is_user_breakpoint());
     }
 }

@@ -74,7 +74,7 @@ pub(super) fn resolve(
         validate_detour_preconditions(va)?;
     }
 
-    if kind.is_breakpoint() && !vmx.cached.monitor_trap_flag {
+    if kind.is_user_breakpoint() && !vmx.cached.monitor_trap_flag {
         return Err(HookError::UnsupportedCpu);
     }
 
@@ -92,11 +92,7 @@ pub(super) fn resolve(
 }
 
 fn validate_kind(kind: HookKind) -> Result<(), HookError> {
-    // The hardware-breakpoint path has been removed. Return "unsupported"
-    // explicitly instead of silently falling back to another kind.
-    if kind == HookKind::Breakpoint {
-        return Err(HookError::Unsupported);
-    }
+    let _ = kind;
 
     #[cfg(not(feature = "native-bp"))]
     if kind == HookKind::UserBreakpoint {

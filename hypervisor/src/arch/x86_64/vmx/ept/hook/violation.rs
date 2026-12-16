@@ -8,16 +8,32 @@ pub fn handle_ept_violation(
     vmx: &mut VmxVcpu,
     qualification: &VmxExitQualificationEptViolation,
     gpa: u64,
-    cpu_id: u32,
 ) -> EmulationResult<bool> {
     let page_gpa = gpa & !PAGE_MASK;
 
-    let table = HOOKS.lock();
-    let Some(index) = state::find_page_or_retired(&table[..], page_gpa) else {
+    // 无锁快速过滤：没有槽位标记这个页时，不需要拿全局 HOOKS 锁。
+    let Some(candidate) = lookup_page_marker(page_gpa) else {
         return Ok(false);
     };
 
-    let entry = table[index].entry;
+    let table = HOOKS.lock();
+    let index = {
+        let entry = &table[candidate].entry;
+        let matches = (entry.active || entry.retired_generation != 0)
+            && state::page_matches(entry, page_gpa);
+
+        if matches {
+            candidate
+        } else {
+            // 标记与 entry 可能因槽位复用短暂不一致；回退精确扫描。
+            match state::find_page_or_retired(&table[..], page_gpa) {
+                Some(index) => index,
+                None => return Ok(false),
+            }
+        }
+    };
+
+    let entry = &table[index].entry;
     let page_index = if entry.page_gpa == page_gpa { 0 } else { 1 };
     let fake_pfn = if page_index == 0 {
         entry.fake_pfn
@@ -31,8 +47,8 @@ pub fn handle_ept_violation(
         Err(_) => return Err(EmulationError::Terminate(Terminate::internal())),
     };
 
-    if entry.kind.is_breakpoint() && (!entry.active || !breakpoint_owner(cpu_id)) {
-        write_page_state(vmx, &entry, 0, PteState::RealPassthrough)
+    if entry.kind.is_user_breakpoint() && !entry.active {
+        write_page_state(vmx, entry, 0, PteState::RealPassthrough)
             .map_err(|_| EmulationError::Terminate(Terminate::internal()))?;
 
         return Ok(true);
@@ -43,7 +59,7 @@ pub fn handle_ept_violation(
     // → `#BP` → 我们的等待/自旋逻辑接手。数据访问本来就不该陷入（clean 页可读
     // 可写），真陷入也按“切到真实页”放行，避免死循环。
     if entry.byte_mode {
-        write_page_state(vmx, &entry, 0, PteState::RealPassthrough)
+        write_page_state(vmx, entry, 0, PteState::RealPassthrough)
             .map_err(|_| EmulationError::Terminate(Terminate::internal()))?;
 
         return Ok(true);
@@ -115,7 +131,7 @@ pub fn handle_ept_violation(
                     )
                     .map_err(|_| EmulationError::Terminate(Terminate::internal()))?;
 
-                    write_page_state(vmx, &entry, 0, PteState::HideShadow)
+                    write_page_state(vmx, entry, 0, PteState::HideShadow)
                         .map_err(|_| EmulationError::Terminate(Terminate::internal()))?;
 
                     begin_single_step(vmx, page_gpa, false, true, 0)?;
@@ -131,7 +147,7 @@ pub fn handle_ept_violation(
             _ => return Ok(false),
         };
 
-        write_page_state(vmx, &entry, 0, next)
+        write_page_state(vmx, entry, 0, next)
             .map_err(|_| EmulationError::Terminate(Terminate::internal()))?;
 
         return Ok(true);
@@ -164,9 +180,8 @@ pub fn handle_ept_violation(
         _ => return Ok(false),
     };
 
-    write_page_state(vmx, &entry, page_index, next)
+    write_page_state(vmx, entry, page_index, next)
         .map_err(|_| EmulationError::Terminate(Terminate::internal()))?;
 
     Ok(true)
 }
-

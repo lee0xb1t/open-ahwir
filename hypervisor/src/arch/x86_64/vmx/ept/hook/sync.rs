@@ -5,26 +5,15 @@ use super::super::state;
 #[inline]
 pub fn sync(cpu_id: u32, vmx: &mut VmxVcpu) {
     let generation = GENERATION.load(Ordering::Acquire);
-    let breakpoint_generation = BREAKPOINT_GENERATION.load(Ordering::Acquire);
     let Some(applied) = APPLIED.get(cpu_id as usize) else {
         return;
     };
 
-    let hooks_stale = applied.load(Ordering::Acquire) != generation;
-    let breakpoints_stale = vmx.breakpoint_generation != breakpoint_generation;
-
-    if !hooks_stale && !breakpoints_stale {
+    if applied.load(Ordering::Acquire) == generation {
         return;
     }
 
-    sync_slow(
-        cpu_id,
-        vmx,
-        generation,
-        breakpoint_generation,
-        hooks_stale,
-        breakpoints_stale,
-    );
+    sync_slow(cpu_id, vmx, generation);
 }
 
 #[cold]
@@ -32,59 +21,9 @@ fn sync_slow(
     cpu_id: u32,
     vmx: &mut VmxVcpu,
     generation: u32,
-    breakpoint_generation: u32,
-    hooks_stale: bool,
-    breakpoints_stale: bool,
 ) {
     let mut table = HOOKS.lock();
-
-    if hooks_stale {
-        apply_pending_logged(cpu_id, vmx, &mut table, generation);
-    }
-
-    if breakpoints_stale {
-        apply_breakpoint_owner(cpu_id, vmx, &mut table, breakpoint_generation);
-    }
-}
-
-fn apply_breakpoint_owner(
-    cpu_id: u32,
-    vmx: &mut VmxVcpu,
-    table: &mut [HookSlot; MAX_HOOKS],
-    generation: u32,
-) {
-    let pending_page = vmx.hook_pending.map(|pending| pending.page_gpa);
-
-    // 只重写 active 断点，detour/hide 不动。
-    for slot in table.iter() {
-        let entry = &slot.entry;
-
-        if !entry.active || !entry.kind.is_breakpoint() {
-            continue;
-        }
-
-        if Some(entry.page_gpa) == pending_page {
-            continue;
-        }
-
-        let state = if breakpoint_owner(cpu_id) {
-            PteState::RealDataOnly
-        } else {
-            PteState::RealPassthrough
-        };
-
-        if let Err(error) = write_page_state(vmx, entry, 0, state) {
-            klog!(
-                "EPT breakpoints: vCPU#{} cannot apply owner generation {} (will retry): {:?}",
-                cpu_id,
-                generation,
-                error
-            );
-            return;
-        }
-    }
-
-    vmx.breakpoint_generation = generation;
+    apply_pending_logged(cpu_id, vmx, &mut table, generation);
 }
 
 pub(crate) fn bump_generation() -> u32 {
@@ -173,8 +112,6 @@ fn apply_pending(
         } else if entry.byte_mode {
             // 字节补丁模式：每个核把自己的 leaf 指向 clean 副本（数据视图）。
             (PteState::CopyDataOnly, PteState::RealPassthrough)
-        } else if entry.kind.is_breakpoint() && !breakpoint_owner(cpu_id) {
-            (PteState::RealPassthrough, PteState::RealPassthrough)
         } else {
             (PteState::RealDataOnly, PteState::CopyExecOnly)
         };

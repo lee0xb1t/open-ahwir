@@ -23,7 +23,20 @@ use crate::arch::x86_64::vmx::{
 /// A non-MTF exit during a Hide single-step invalidates the shadow page. Abort
 /// it before dispatching, but keep breakpoint single-steps intact.
 #[cfg(feature = "vmx-ept")]
+#[inline]
 pub(super) fn abort_hide_step(vcpu: &mut Vcpu, reason: ExitReason) -> EmulationResult<()> {
+    let vmx = vcpu.backend.as_vmx_mut();
+
+    // 绝大多数 exit 没有 pending 单步；先做一次 Option 判断，未处于单步
+    // 窗口时不再比较 exit reason。
+    let Some(pending) = vmx.hook_pending else {
+        return Ok(());
+    };
+
+    if !pending.hide {
+        return Ok(());
+    }
+
     let basic = reason.basic_exit_reason() as u32;
 
     if basic == ExitReason::MONITOR_TRAP_FLAG
@@ -33,19 +46,12 @@ pub(super) fn abort_hide_step(vcpu: &mut Vcpu, reason: ExitReason) -> EmulationR
         return Ok(());
     }
 
-    let cpu_id = vcpu.cpu_id;
-    let vmx = vcpu.backend.as_vmx_mut();
+    klog!(
+        "diag: non-MTF exit {basic:#x} cancels Hide single-step page={:#x}",
+        pending.page_gpa
+    );
 
-    if let Some(pending) = vmx.hook_pending {
-        if pending.hide {
-            klog!(
-                "diag: non-MTF exit {basic:#x} cancels Hide single-step page={:#x}",
-                pending.page_gpa
-            );
-
-            ept::hook::abort_pending(vmx, cpu_id)?;
-        }
-    }
+    ept::hook::abort_pending(vmx)?;
 
     Ok(())
 }
@@ -59,9 +65,7 @@ pub(super) fn handle_ept_violation(vcpu: &mut Vcpu, _: &mut GuestContext) -> Emu
         let qualification = VmxExitQualificationEptViolation::read()?;
         let gpa = VmxExitGuestPhysicalAddress::read()?.as_raw();
 
-        let cpu_id = vcpu.cpu_id;
-
-        if ept::hook::handle_ept_violation(vcpu.backend.as_vmx_mut(), &qualification, gpa, cpu_id)?
+        if ept::hook::handle_ept_violation(vcpu.backend.as_vmx_mut(), &qualification, gpa)?
         {
             return Ok(());
         }

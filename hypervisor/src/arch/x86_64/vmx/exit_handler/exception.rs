@@ -29,7 +29,6 @@ pub(super) fn handle_exception_or_nmi(
     // pending 并重新 arm，避免该 CPU 之后的 #BP 全部被误判给 guest。
     #[cfg(feature = "vmx-ept")]
     {
-        let cpu_id = vcpu.cpu_id;
         let vmx = vcpu.backend.as_vmx_mut();
 
         if let Some(pending) = vmx.hook_pending {
@@ -42,7 +41,7 @@ pub(super) fn handle_exception_or_nmi(
                 pending.page_gpa
             );
 
-            ept::hook::abort_pending(vmx, cpu_id)?;
+            ept::hook::abort_pending(vmx)?;
         }
     }
 

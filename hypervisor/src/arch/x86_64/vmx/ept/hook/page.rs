@@ -158,7 +158,7 @@ pub(super) fn single_step_original(
         return Ok(());
     }
 
-    if entry.kind.is_breakpoint() && entry.has_breakpoint(offset) {
+    if entry.kind.is_user_breakpoint() && entry.has_breakpoint(offset) {
         if let Err(error) = patch_fake_byte_from_real(entry, fake, offset) {
             klog!("breakpoint wait: single-step fake-page fix failed: {error:?}");
         }
@@ -184,7 +184,6 @@ pub(super) fn settle_page(
     vmx: &mut VmxVcpu,
     entry: &HookEntry,
     fake: &mut Page<[u8; PAGE_SIZE]>,
-    cpu_id: u32,
 ) -> EmulationResult<()> {
     // 字节补丁模式：单步结束，把 `0xCC` 写回真实页，并把 leaf 切回 clean 副本
     // （数据视图：读到原字节、取指会因 X=0 触发 violation）。
@@ -202,7 +201,7 @@ pub(super) fn settle_page(
 
     // 单步期间 fake page 上的 `0xCC` 被换成了真实指令（见
     // `single_step_original`），这里把它放回去，下一次命中才能再次停住。
-    if entry.active && entry.kind.is_breakpoint() {
+    if entry.active && entry.kind.is_user_breakpoint() {
         if let Err(error) = rebuild_fake_page(entry, fake) {
             klog!("breakpoint wait: settle failed to rebuild fake page: {error:?}");
         }
@@ -225,14 +224,8 @@ pub(super) fn settle_page(
             write_page_state(vmx, entry, 0, PteState::HideData)
                 .map_err(|_| EmulationError::Terminate(Terminate::internal()))?;
         }
-        HookKind::Breakpoint | HookKind::UserBreakpoint => {
-            let state = if breakpoint_owner(cpu_id) {
-                PteState::RealDataOnly
-            } else {
-                PteState::RealPassthrough
-            };
-
-            write_page_state(vmx, entry, 0, state)
+        HookKind::UserBreakpoint => {
+            write_page_state(vmx, entry, 0, PteState::RealDataOnly)
                 .map_err(|_| EmulationError::Terminate(Terminate::internal()))?;
         }
         HookKind::DetourInternal | HookKind::DetourTrampoline => {

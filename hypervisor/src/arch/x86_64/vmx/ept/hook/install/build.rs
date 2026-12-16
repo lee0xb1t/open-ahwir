@@ -106,7 +106,6 @@ pub(super) fn build_payload(
     index: usize,
 ) -> Result<(), HookError> {
     match kind {
-        HookKind::Breakpoint => rebuild_fake_page(entry, &mut slot.fake)?,
         HookKind::UserBreakpoint => {
             // Byte-patch mode does not need a fake page; only a cross-page
             // single-step temporary hook uses it.

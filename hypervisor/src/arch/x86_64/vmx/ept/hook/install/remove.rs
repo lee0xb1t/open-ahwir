@@ -30,7 +30,7 @@ pub fn remove(vmx: &mut VmxVcpu, cpu_id: u32, va: u64) -> Result<(), HookError> 
 
     let page_gpa = table[index].page_gpa;
 
-    if table[index].kind.is_breakpoint() {
+    if table[index].kind.is_user_breakpoint() {
         let offset = (va & PAGE_MASK) as u16;
 
         if !table[index].remove_breakpoint(offset) {

@@ -81,7 +81,7 @@ pub fn handle_breakpoint(
 
     let entry = &mut table[index];
 
-    if !entry.kind.is_breakpoint() {
+    if !entry.kind.is_user_breakpoint() {
         note_breakpoint_miss(2, rip, cr3, user, page_gpa);
         return Ok(false);
     }
@@ -120,10 +120,10 @@ pub fn handle_breakpoint(
     }
 
     let va = entry.page_va + offset as u64;
-    let rearm = entry.active && breakpoint_owner(cpu_id);
+    let rearm = entry.active;
 
     // 记录“这个断点第一次在哪触发”：只记一次，后续命中不再改（`hits` 照常递增）。
-    if entry.kind.is_breakpoint() && entry.first_hit.is_none() {
+    if entry.kind.is_user_breakpoint() && entry.first_hit.is_none() {
         let tsc = unsafe { x86::time::rdtsc() };
 
         entry.first_hit = Some(state::FirstHit {
@@ -142,7 +142,7 @@ pub fn handle_breakpoint(
         // 说明页状态还没跟上（例如 owner 刚变化）。用户断点上记一条，否则这条
         // 路径完全没有日志。
         if entry.kind.is_user_breakpoint() {
-            log_wait_note(entry, WaitNote::NotOwner, cpu_id, va, rip);
+            log_wait_note(entry, WaitNote::Removed, cpu_id, va, rip);
         }
 
         single_step_original(vmx, &entry.entry, &mut entry.fake, page_gpa, false, 0)?;
@@ -449,7 +449,7 @@ fn is_user_address(va: u64) -> bool {
 }
 
 // 异常/NMI 打断 MTF 时必须撤销 pending，否则该 CPU 的断点会永久失效。
-pub fn abort_pending(vmx: &mut VmxVcpu, cpu_id: u32) -> EmulationResult<()> {
+pub fn abort_pending(vmx: &mut VmxVcpu) -> EmulationResult<()> {
     let Some(pending) = vmx.hook_pending else {
         return Ok(());
     };
@@ -461,7 +461,7 @@ pub fn abort_pending(vmx: &mut VmxVcpu, cpu_id: u32) -> EmulationResult<()> {
     if let Some(index) = state::find_page_or_retired(&table[..], pending.page_gpa) {
         let slot = &mut table[index];
 
-        settle_page(vmx, &slot.entry, &mut slot.fake, cpu_id)?;
+        settle_page(vmx, &slot.entry, &mut slot.fake)?;
     }
 
     drop(table);
@@ -493,7 +493,7 @@ pub fn handle_monitor_trap(vmx: &mut VmxVcpu, cpu_id: u32) -> EmulationResult<()
         //
         // “页”必须是 **GPA 页**（hook 表按物理页索引）：用当前 guest CR3 把
         // `next_rip` 翻译一次，同页判断和偏移都基于翻译结果，VA 别名也正确。
-        if pending.single_step && table[index].entry.kind.is_breakpoint() {
+        if pending.single_step && table[index].entry.kind.is_user_breakpoint() {
             let next_rip = guest::Rip::read().map(|rip| rip.as_raw()).unwrap_or(0);
             // 用 pending 里记录的被单步线程，而不是去查等待项：等待项可能已经
             // 因为“临时 hook 退役”被取消了，查出来会是 0。
@@ -544,7 +544,7 @@ pub fn handle_monitor_trap(vmx: &mut VmxVcpu, cpu_id: u32) -> EmulationResult<()
 
         let slot = &mut table[index];
 
-        settle_page(vmx, &slot.entry, &mut slot.fake, cpu_id)?;
+        settle_page(vmx, &slot.entry, &mut slot.fake)?;
     }
 
     drop(table);
