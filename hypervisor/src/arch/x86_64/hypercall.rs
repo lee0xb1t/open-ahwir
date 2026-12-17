@@ -39,6 +39,7 @@
 //! | 0x28 | `GET_EXTRA_DATA` | 取 8 字节额外数据 | - | - | - | value |
 //! | 0x29 | `SET_EXTRA_DATA` | 设置 8 字节额外数据 | value | - | - | `0` |
 //! | 0x100 | `HOOK_HIT` | 内部：detour stub 上报命中 | hook id | 参数 | - | `0` |
+//! | 0x203 | `SET_WIN_OFFSETS` | 运行时覆盖 Windows 内核结构偏移表 | 结构 VA | 字节数（>=56） | - | `0` 或错误码 |
 //!
 //! 未知 key -> `#UD`；未知命令：VMX 注入 `#UD`，SVM 返回 `RAX = 3`。flush 失败会注入 `#PF`/`#GP` 且不改动环形缓冲区，
 //! guest 可以重试。记录是 `logger_msg`（152 字节）。
@@ -147,7 +148,8 @@ pub enum Hypercall {
     TscSetTargetPid = 0x200,
     TscSetTargetName = 0x201,
     TscSetTargetModule = 0x202,
-    TscSetWinOffsets = 0x203,
+    /// 运行时覆盖 Windows 内核结构偏移表（`RDX` = 56 字节结构 VA，`R8` = 长度）。
+    SetWinOffsets = 0x203,
     TscSetExitOverhead = 0x204,
     TscSetDivisor = 0x205,
     TscSetHitLog = 0x206,
@@ -203,7 +205,7 @@ impl Hypercall {
             0x200 => Self::TscSetTargetPid,
             0x201 => Self::TscSetTargetName,
             0x202 => Self::TscSetTargetModule,
-            0x203 => Self::TscSetWinOffsets,
+            0x203 => Self::SetWinOffsets,
             0x204 => Self::TscSetExitOverhead,
             0x205 => Self::TscSetDivisor,
             0x206 => Self::TscSetHitLog,
@@ -214,4 +216,3 @@ impl Hypercall {
 
 /// ping 回复 magic；guest 检查 `RAX == PONG_MAGIC ^ nonce`。
 pub const PONG_MAGIC: u64 = 0x504F_4E47;
-

@@ -482,8 +482,7 @@ pub const fn hook_status_name(status: u64) -> &'static str {
 /// `GetKernelArgs`. 与 `kernel/command.h` 的 `NOUMEN_KERNEL_ARGS` 逐字段对应。
 ///
 /// v3 起只含**内存层**参数；OS 语义（进程/模块/偏移/PE）完全由 uapp 负责。
-/// v4 在末尾追加 `win_offsets`：hypervisor 自己要做进程检查（TSC 选择性隐藏）
-/// 时必须有字段偏移，但偏移表随 build 变，只能由 uapp 按 `win_offsets::select`
+/// v4 在末尾追加 `win_offsets`：字段偏移随 build 变，只能由 uapp 按 `win_offsets::select`
 /// 选好后随参数传进去。
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -770,7 +769,7 @@ impl Device {
     /// 下发 Windows 内核结构偏移表；`StartHypervisor` 之前调用。
     ///
     /// 驱动只保存，`Start` 时合并进 `KernelArgs.WinOffsets`。传 `build == 0`
-    /// 等于清除（hypervisor 侧据此关掉依赖偏移的进程检查）。
+    /// 等于清除（hypervisor 侧视为没有提供偏移表）。
     pub fn set_win_offsets(&self, offsets: &WinOffsets) -> Result<(), Error> {
         self.execute(Command::SetWinOffsets, as_bytes(offsets), 0)?;
         Ok(())

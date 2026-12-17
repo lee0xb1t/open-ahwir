@@ -22,7 +22,7 @@ typedef struct _NOUMEN_HYPERVISOR_STATE
     //
     // uapp 通过 `NoumenCommandSetWinOffsets` 下发的偏移表；`Start` 里合并进
     // `KernelArgs.WinOffsets`。`WinOffsetsProvided` 为 FALSE 时保持全 0
-    // （hypervisor 侧据此认为“没有偏移表”，进程检查按不匹配处理）。
+// （hypervisor 侧据此认为“没有偏移表”）。
     //
     BOOLEAN WinOffsetsProvided;
     NOUMEN_WIN_OFFSETS WinOffsets;

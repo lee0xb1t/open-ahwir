@@ -10,8 +10,7 @@
 //
 // v3：移除全部 OS 字段（Os/OsBuild/OsBase/OsSize/OsEprocess/OsFlags）。
 // 操作系统语义完全由调用者（uapp）负责，这里只剩内存层参数。
-// v4：末尾追加 `WinOffsets`（Windows 内核结构字段偏移，56 字节），供 hypervisor
-// 自己做进程检查（TSC 选择性隐藏）用；结构 112 → 168 字节。
+// v4：末尾追加 `WinOffsets`（Windows 内核结构字段偏移，56 字节）；结构 112 → 168 字节。
 //
 #define NOUMEN_KARGS_VERSION 4
 
@@ -316,7 +315,7 @@ typedef struct _NOUMEN_SET_LOG_PATH
 
 // Windows 内核结构偏移（EPROCESS/KTHREAD），由 uapp 按 build 号选表后填入。
 // 和 hypervisor 的 `kargs::WinOffsets` 逐字段对应；Build == 0 表示未提供，
-// 此时依赖偏移的进程检查（TSC 选择性隐藏）不生效。
+// 此时 hypervisor 视为没有提供偏移表。
 typedef struct _NOUMEN_WIN_OFFSETS
 {
     UINT32 Build;
@@ -364,7 +363,7 @@ typedef struct _NOUMEN_KERNEL_ARGS
     UINT64 KernelPfnBase;
     UINT32 KernelPfnCount;
     UINT32 Reserved4;
-    // v4：Windows 内核结构偏移表（TSC 选择性隐藏的进程检查要用）。
+// v4：Windows 内核结构偏移表。
     NOUMEN_WIN_OFFSETS WinOffsets;
 } NOUMEN_KERNEL_ARGS, *PNOUMEN_KERNEL_ARGS;
 

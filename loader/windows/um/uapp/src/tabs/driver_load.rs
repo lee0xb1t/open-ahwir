@@ -90,12 +90,15 @@ pub fn show(app: &mut MyApp, ui: &mut egui::Ui) {
             .on_hover_text(
                 "勾选：Start 之前把按当前 build 选出的内核结构偏移表下发给驱动，\
                  随 KernelArgs v4 一起进 hypervisor。\n\
-                 当前 hypervisor 没有 WinOffsets 消费者（选择性 TSC 隐藏已移除），\
-                 这里仅保留 ABI 兼容/验证用途。",
+                 运行中可用右侧 Hypercall 设置 WinOffsets 覆盖当前偏移表。",
             );
 
         if ui.button("按版本选表").clicked() {
             app.status = app.refresh_win_offsets();
+        }
+
+        if ui.button("Hypercall 设置 WinOffsets").clicked() {
+            app.status = app.hypercall_set_win_offsets();
         }
     });
 

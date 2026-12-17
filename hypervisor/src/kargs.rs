@@ -16,7 +16,7 @@ pub const KARGS_VERSION: u32 = 4;
 /// 物理内存区间上限（`MmGetPhysicalMemoryRanges` 在常见机器上 10–40 项）。
 pub const MAX_PHYS_RANGES: u32 = 256;
 
-/// Windows 内核结构偏移；`build == 0` 表示未提供。选择性 TSC 移除后保留为 ABI 占位。
+/// Windows 内核结构偏移；`build == 0` 表示未提供。运行时可经 `SetWinOffsets` 覆盖。
 #[repr(C, packed(4))]
 #[derive(Debug, Clone, Copy)]
 pub struct WinOffsets {
@@ -68,7 +68,7 @@ pub struct KernelArgs {
     pub kernel_pfn_base: usize,
     pub kernel_pfn_count: u32,
     pub reserved4: u32,
-    /// Windows 内核结构偏移表（用于进程检查）。`build == 0` 表示未提供。
+    /// Windows 内核结构偏移表；`build == 0` 表示未提供。
     pub win_offsets: WinOffsets,
 }
 

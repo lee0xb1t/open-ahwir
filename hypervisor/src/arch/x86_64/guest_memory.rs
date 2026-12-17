@@ -77,6 +77,45 @@ pub fn copy_to_guest(
     Ok(())
 }
 
+/// Copies `destination.len()` bytes from a guest VA.
+///
+/// The read walks the guest page tables through the host direct map and copies
+/// with `memcpy_safe`, so a bad buffer becomes a guest fault instead of a host
+/// fault. This is the read-side counterpart of [`copy_to_guest`].
+pub fn read_guest(
+    cr3: u64,
+    source: u64,
+    destination: &mut [u8],
+    user: bool,
+) -> Result<(), MemoryFault> {
+    let mut offset = 0;
+
+    while offset < destination.len() {
+        let address = source
+            .checked_add(offset as u64)
+            .ok_or(MemoryFault::NonCanonical)?;
+
+        if !is_canonical(address) {
+            return Err(MemoryFault::NonCanonical);
+        }
+
+        let physical = translate_guest(cr3, address, user, false, false)?;
+        let page_offset = (address & (PAGE_SIZE as u64 - 1)) as usize;
+        let chunk = (destination.len() - offset).min(PAGE_SIZE - page_offset);
+
+        if !read_physical(
+            physical,
+            &mut destination[offset..offset + chunk],
+        ) {
+            return Err(page_fault(address, false, user, false));
+        }
+
+        offset += chunk;
+    }
+
+    Ok(())
+}
+
 /// 把 guest 虚拟地址翻译成 guest 物理地址。
 ///
 /// 通过宿主 direct map 走 guest 自己的页表，因此在 root 模式下也安全，且不会
@@ -207,6 +246,31 @@ fn read_physical_u64(physical: u64) -> Option<u64> {
     );
 
     copied.then_some(value)
+}
+
+/// Reads through the direct map; `false` on fault.
+fn read_physical(physical: u64, bytes: &mut [u8]) -> bool {
+    if physical >= DIRECT_MAP_SIZE {
+        return false;
+    }
+
+    let Some(end) = physical.checked_add(bytes.len() as u64) else {
+        return false;
+    };
+
+    if end > DIRECT_MAP_SIZE {
+        return false;
+    }
+
+    let source = paging::phys_to_virt(PhysAddr::new(physical)).as_ptr::<u8>();
+    let mut exception_info = HostExceptionInfo::new();
+
+    safe_routine::memcpy_safe(
+        &mut exception_info,
+        bytes.as_mut_ptr(),
+        source,
+        bytes.len(),
+    )
 }
 
 /// Writes through the direct map; `false` on fault.

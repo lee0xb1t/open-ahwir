@@ -8,10 +8,7 @@ use super::diag;
 use super::{hook, mem, wait};
 
 pub(super) fn dispatch(vcpu: &mut Vcpu, ctx: &mut GuestContext, command: Hypercall) {
-    #[cfg(any(feature = "svm-npt", feature = "buffer-log"))]
     let svm = vcpu.backend.as_svm_mut();
-    #[cfg(not(any(feature = "svm-npt", feature = "buffer-log")))]
-    let _ = vcpu;
 
     match command {
         #[cfg(feature = "svm-npt")]
@@ -69,6 +66,13 @@ pub(super) fn dispatch(vcpu: &mut Vcpu, ctx: &mut GuestContext, command: Hyperca
         Hypercall::SetExtraData => {
             crate::hv::set_extra_data(ctx.rdx);
             ctx.rax = 0;
+        }
+        Hypercall::SetWinOffsets => {
+            ctx.rax = crate::hv::set_win_offsets_from_guest(
+                svm.vmcb.save.cr3,
+                ctx.rdx,
+                ctx.r8,
+            );
         }
         #[cfg(feature = "buffer-log")]
         Hypercall::LoggerInfo => diag::logger_info(ctx),

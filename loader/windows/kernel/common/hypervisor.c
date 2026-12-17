@@ -362,7 +362,7 @@ NoumenStartLocked(
 
     //
     // uapp 若下发过偏移表，就并进 KernelArgs；没下发时保持全 0，hypervisor
-    // 据此认为“没有偏移表”，依赖偏移的进程检查按不匹配处理（不隐藏）。
+    // 据此认为“没有偏移表”。
     //
     if (g_NoumenHypervisor.WinOffsetsProvided) {
         kernelArgs.WinOffsets = g_NoumenHypervisor.WinOffsets;

@@ -5,6 +5,7 @@ use crate::arch::x86_64::{
     hypercall::Hypercall,
     resume::{EmulationError, EmulationResult},
     vcpu::Vcpu,
+    vmx::vmcs,
 };
 
 mod diag;
@@ -123,12 +124,20 @@ pub fn dispatch(
             context.rax = 0;
             Ok(())
         }
+        Hypercall::SetWinOffsets => {
+            let cr3 = vmcs::guest::Cr3::read()
+                .map(|cr3| cr3.as_raw())
+                .unwrap_or(0);
+
+            context.rax =
+                crate::hv::set_win_offsets_from_guest(cr3, context.rdx, context.r8);
+            Ok(())
+        }
         // 选择性 TSC 已移除：编号保留，返回“不支持”，避免旧 loader/uapp 的
         // TSC 面板调用时收到 #UD。
         Hypercall::TscSetTargetPid
         | Hypercall::TscSetTargetName
         | Hypercall::TscSetTargetModule
-        | Hypercall::TscSetWinOffsets
         | Hypercall::TscSetExitOverhead
         | Hypercall::TscSetDivisor
         | Hypercall::TscSetHitLog => {
