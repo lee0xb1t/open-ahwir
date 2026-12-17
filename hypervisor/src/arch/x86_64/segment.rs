@@ -312,7 +312,10 @@ pub fn try_segment_limit(selector: &SegmentSelector) -> Option<u32> {
             options(nostack)
         );
     }
-    (failed == 0).then_some(limit)
+    // LSL sets ZF=1 when the limit was loaded successfully and clears it on
+    // failure. Returning the limit only on success avoids feeding zeroed
+    // limits into VMCS guest state, which makes VM entry fail.
+    (failed != 0).then_some(limit)
 }
 
 bitfield::bitfield! {
