@@ -8,6 +8,10 @@ typedef struct _NOUMEN_ELF_IMAGE
     PVOID ImageBase;
     // ImageBase 的页对齐原始 pool 指针；ImageBase 可能被向上对齐。
     PVOID ImageRaw;
+    // ImageRaw came from MmAllocateContiguousMemorySpecifyCache rather than
+    // ExAllocatePoolWithTag. HideSelf needs image PFNs to be physically
+    // contiguous so each vCPU only splits a handful of 2 MiB EPT leaves.
+    BOOLEAN ImageRawContiguous;
     ULONG ImageSize;
     PVOID EntryPoint;
     PVOID InitFunction;
