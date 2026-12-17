@@ -1,7 +1,7 @@
 use super::*;
 use super::support::*;
 use super::super::state;
-use crate::arch::x86_64::vmx::instruction::{Invept, Invvpid, InvvpidType};
+use crate::arch::x86_64::vmx::instruction::{Invvpid, InvvpidType};
 
 //
 // ============================ 关键：换页 ≠ 换指令 ============================
@@ -21,8 +21,9 @@ use crate::arch::x86_64::vmx::instruction::{Invept, Invvpid, InvvpidType};
 // 1. **用户断点不再依赖翻译**：真实页上本来就是 `0xCC`（字节补丁），陷入来自
 //    guest 自己执行到的 `INT3`；数据视图指向 clean 副本（见
 //    `state::HookEntry::byte_mode` 与 `PteState::CopyDataOnly`）。
-// 2. **每次 leaf 切换后清 EPT/VPID 缓存**：`INVEPT(single)` + `INVEPT(all)` +
-//    `INVVPID(all)`，见 [`invalidate_all_caches`]。
+// 2. **每次 leaf 切换结束后清 EPT/VPID 缓存**：`set_pte()`/`split_pde()` 在
+//    批处理窗口内只记录 pending；最终由 [`after_page_change`] 提交一次
+//    `INVEPT(single)`（失败时回退 all-context），再清当前 VPID。
 // 3. **每次切换后对真实页和副本页的断点字节做同值写**（SMC poke），触发
 //    CPU 的自修改代码检测来作废 uop/解码缓存，见
 //    `support::poke_breakpoint_bytes`。
@@ -30,40 +31,25 @@ use crate::arch::x86_64::vmx::instruction::{Invept, Invvpid, InvvpidType};
 // ============================================================================
 //
 
-/// 页状态切换后的强制失效：`INVEPT(single + all)` + `INVVPID(all)`。
+/// 页状态切换后的最终屏障：提交本次 EPT 批量修改并清当前 VPID。
 ///
-/// 只做 `INVEPT` 时，TLB 里按 **VPID** 标记的条目可能还保留上一个视图的
-/// 翻译；字节补丁页要在“clean 副本（数据视图）”和“真实页（执行视图）”之间
-/// 来回切，任何一次残留都会让目标取指看到错的字节。所以每次切完都补一条
-/// `INVVPID(all)`，把当前逻辑处理器上所有 VPID 的线性→物理翻译一并清掉。
-fn invalidate_all_caches(vmx: &VmxVcpu) -> Result<(), HookError> {
-    let eptp = vmx.ept.eptp().as_raw();
+/// `write_page_state()` 在批处理窗口内修改 leaf；`set_pte()` 和
+/// `split_pde()` 只记录待失效标记。这里统一结束批处理，因此一次页状态
+/// 切换只发一次 `INVEPT`（`single`，失败时由 EPT 层回退 `all`）。
+///
+/// 字节补丁页在 clean 副本与真实页之间切换时仍保留 VPID 失效，但只失效
+/// 当前 vCPU 的 VPID，不再清空所有 VPID。
+#[inline]
+fn after_page_change(vmx: &mut VmxVcpu) -> Result<(), HookError> {
+    vmx.ept.end_batch().map_err(map_ept_error)?;
 
-    if let Err(error) = Invept::single(eptp).or_else(|_| Invept::all(eptp)) {
-        klog!(
-            "diag: INVEPT(single/all) failed eptp={eptp:#x}: {error}"
-        );
-        return Err(HookError::InvalidationFail);
-    }
-
-    // 单上下文失败时已经退化成全局；这里再无条件补一次全局，正确性优先。
-    if let Err(error) = Invept::all(eptp) {
-        klog!("diag: INVEPT(all) failed eptp={eptp:#x}: {error}");
-        return Err(HookError::InvalidationFail);
-    }
-
-    if let Err(error) = Invvpid::new(InvvpidType::AllContext, 0, 0).invvpid() {
-        klog!("diag: INVVPID(all) failed (byte-patched page may be cached): {error}");
+    let vpid = vmx.vpid;
+    if let Err(error) = Invvpid::new(InvvpidType::SingleContext, vpid, 0).invvpid() {
+        klog!("diag: INVVPID(single) failed vpid={vpid:#x}: {error}");
         return Err(HookError::InvalidationFail);
     }
 
     Ok(())
-}
-
-
-/// 每次页状态切换成功后都要调用的统一入口：清缓存（见文件头注释）。
-fn after_page_change(vmx: &VmxVcpu) -> Result<(), HookError> {
-    invalidate_all_caches(vmx)
 }
 
 
@@ -138,7 +124,7 @@ pub(super) fn restore_interrupt_flag(saved: u64) -> EmulationResult<()> {
 /// **关键**：单步要求目标重新取指执行真实指令。实测发现只换 EPT leaf + INVEPT
 /// 还不够：CPU 有时仍会执行同一条线性地址上旧的 `0xCC`（旧的翻译/解码结果），
 /// 于是 `Continue` 永远等不到 MTF 退出。这里先把 fake page 上这个字节也换成
-/// 真实指令，再做一次全局 EPT 失效，即使取指仍落在旧页上也能正确执行。
+/// 真实指令，再做一次 EPT/VPID 失效，即使取指仍落在旧页上也能正确执行。
 pub(super) fn single_step_original(
     vmx: &mut VmxVcpu,
     entry: &HookEntry,
@@ -173,15 +159,6 @@ pub(super) fn single_step_original(
 
     write_page_state(vmx, entry, 0, PteState::RealPassthrough)
         .map_err(|_| EmulationError::Terminate(Terminate::internal()))?;
-
-    // 单上下文 INVEPT 之后再补一次 all-contexts：这一步是正确性问题，
-    // 过期翻译会让目标一直执行 fake page 上的 0xCC。
-    let eptp = vmx.ept.eptp().as_raw();
-
-    if let Err(error) = Invept::all(eptp) {
-        klog!("diag: INVEPT(all) failed eptp={eptp:#x}: {error}");
-        return Err(EmulationError::Terminate(Terminate::internal()));
-    }
 
     begin_single_step(vmx, page_gpa, single_step, false, thread)?;
 
@@ -260,6 +237,32 @@ pub(super) fn write_page_state(
     page: usize,
     state: PteState,
 ) -> Result<(), HookError> {
+    vmx.ept.begin_batch();
+
+    let changed = match write_page_state_inner(vmx, entry, page, state) {
+        Ok(changed) => changed,
+        Err(error) => {
+            let _ = vmx.ept.end_batch();
+            return Err(error);
+        }
+    };
+
+    if changed {
+        after_page_change(vmx)?;
+        poke_breakpoint_bytes(entry);
+    } else {
+        vmx.ept.end_batch().map_err(map_ept_error)?;
+    }
+
+    Ok(())
+}
+
+fn write_page_state_inner(
+    vmx: &mut VmxVcpu,
+    entry: &HookEntry,
+    page: usize,
+    state: PteState,
+) -> Result<bool, HookError> {
     let (gpa, original_pte, real_data_only_pte, copy_exec_only_pte) = match page {
         0 => (
             entry.page_gpa,
@@ -280,7 +283,7 @@ pub(super) fn write_page_state(
 
     if state == PteState::RealPassthrough {
         let Some(current) = vmx.ept.pte_raw(phys).map_err(map_ept_error)? else {
-            return Ok(());
+            return Ok(false);
         };
 
         let desired = state::keep_memory_type(original_pte, current);
@@ -288,11 +291,10 @@ pub(super) fn write_page_state(
             vmx.ept
                 .set_pte(phys, desired)
                 .map_err(map_ept_error)?;
-            after_page_change(vmx)?;
-            poke_breakpoint_bytes(entry);
+            return Ok(true);
         }
 
-        return Ok(());
+        return Ok(false);
     }
 
     let desired = match state {
@@ -321,15 +323,12 @@ pub(super) fn write_page_state(
     // 同一状态重复应用（例如多个核同步/重复 HOOK_APPLY）不要再次刷 TLB 和
     // 做自修改代码 poke；状态确实变化时才写 leaf。
     if desired == current {
-        return Ok(());
+        return Ok(false);
     }
 
     vmx.ept
         .set_pte(phys, desired)
         .map_err(map_ept_error)?;
 
-    after_page_change(vmx)?;
-    poke_breakpoint_bytes(entry);
-
-    Ok(())
+    Ok(true)
 }
