@@ -2,11 +2,13 @@
 name = "test_runner"
 version = "0.1.0"
 edition = "2024"
+build = "build.rs"
 
 [workspace]
 
 [dependencies]
 ntapi = "=0.4.1"
+winapi = { version = "0.3", features = ["winnt"] }
 
 [dependencies.windows-sys]
 version = "0.61"
@@ -15,6 +17,15 @@ features = [
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_IO",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
 ]
 
 [build-dependencies]
+embed-resource = "3.0"
+
+[profile.dev.build-override]
+debug = false
+
+[profile.release.build-override]
+debug = false

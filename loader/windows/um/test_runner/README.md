@@ -17,6 +17,9 @@ existing `\\.\Noumen` device commands; it does not load or unload the driver.
 
 # Attach to an already running hypervisor without start/stop
 .\test_runner.exe --attach --tests r03
+
+# Use explicit driver/image paths
+.\test_runner.exe --driver C:\path\noumen_loader.sys --image C:\path\noumen
 ```
 
 Options:
@@ -25,6 +28,13 @@ Options:
 - `--test <id>` / `--tests <ids>` — select cases; IDs are `r01`–`r05`.
 - `--single-core` — start the hypervisor in single-core mode.
 - `--attach` — require an already running hypervisor; do not start or stop it.
+- `--driver <path>` — driver `.sys` path (default: `noumen_loader.sys` next to
+  the runner, falling back to the current directory).
+- `--service <name>` — driver service name (default: driver file stem,
+  usually `noumen_loader`).
+- `--no-load-driver` — do not attempt automatic driver load when the device
+  is absent.
+- `--keep-driver` — leave a driver loaded by this run loaded at exit.
 - `--image <path>` — pass `SetImagePath` before `Start`.
 - `--log <path>` — pass `SetLogPath` before `Start`.
 - `--iterations <n>` — R02/R03 loop count (capped at 10000).
@@ -33,6 +43,29 @@ Options:
 
 Exit codes: `0` PASS, `1` FAIL, `2` TIMEOUT, `3` BLOCKED, `4` INFRA_ERROR,
 `5` SKIP.
+
+## Driver and image resolution
+
+The runner is self-contained when placed next to the deviceio artifacts
+(`target\deviceio`):
+
+1. It first tries `\\.\Noumen`; if present, it reuses the existing driver.
+2. If absent, it loads `noumen_loader.sys` through a temporary service key
+   (`NtLoadDriver`) and retries the device open.
+3. It automatically sets the image path to the adjacent `noumen` file.
+4. After tests, it stops the hypervisor and unloads a driver that it loaded
+   itself (unless `--keep-driver`).
+
+Therefore running from `target\deviceio` needs no separate uapp driver load.
+Copy the whole `target\deviceio` directory (not just `test_runner.exe`) to
+another machine. The executable has a `requireAdministrator` manifest because
+driver load and the device ACL require elevation.
+
+If the hypervisor was already in `Running` state, the default invocation reports
+`BLOCKED` and asks for `--attach` instead of interfering with it. A `Start` after
+`Stop` within the same driver instance is intentionally unsupported by the
+driver; the runner's automatic unload makes repeated process invocations
+start from a clean driver.
 
 ## Cases
 

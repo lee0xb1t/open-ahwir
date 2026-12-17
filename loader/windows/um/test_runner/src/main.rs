@@ -4,6 +4,7 @@
 //! the available runtime checks, and writes a structured JSON report.
 
 mod device;
+mod driver;
 mod report;
 
 use std::path::PathBuf;
@@ -34,6 +35,10 @@ struct Options {
     list: bool,
     single_core: bool,
     attach: bool,
+    driver_path: String,
+    service_name: String,
+    load_driver: bool,
+    keep_driver: bool,
     image: String,
     log_path: String,
     report_path: PathBuf,
@@ -48,8 +53,12 @@ impl Options {
             list: false,
             single_core: false,
             attach: false,
-            image: String::new(),
-            log_path: String::new(),
+            driver_path: driver::default_driver_path().to_string_lossy().into_owned(),
+            service_name: String::new(),
+            load_driver: true,
+            keep_driver: false,
+            image: driver::default_image_path().to_string_lossy().into_owned(),
+            log_path: driver::default_log_path().to_string_lossy().into_owned(),
             report_path: PathBuf::from(DEFAULT_REPORT),
             timeout_ms: DEFAULT_TIMEOUT_MS,
             iterations: DEFAULT_ITERATIONS,
@@ -66,6 +75,14 @@ impl Options {
                 "--list" => options.list = true,
                 "--single-core" => options.single_core = true,
                 "--attach" => options.attach = true,
+                "--driver" => {
+                    options.driver_path = args.next().ok_or("--driver requires a path")?;
+                }
+                "--service" => {
+                    options.service_name = args.next().ok_or("--service requires a name")?;
+                }
+                "--no-load-driver" => options.load_driver = false,
+                "--keep-driver" => options.keep_driver = true,
                 "--test" => {
                     let value = args.next().ok_or("--test requires an id")?;
                     selected.extend(parse_test_ids(&value)?);
@@ -154,6 +171,10 @@ fn print_help() {
     println!("  --tests <ids>          comma-separated test ids");
     println!("  --single-core          start the hypervisor in single-core mode");
     println!("  --attach               do not start/stop; require an already running hypervisor");
+    println!("  --driver <path>        driver .sys path (default: adjacent noumen_loader.sys)");
+    println!("  --service <name>       driver service name (default: derived from driver stem)");
+    println!("  --no-load-driver       do not try to load the driver when the device is absent");
+    println!("  --keep-driver          leave a driver loaded by this run loaded at exit");
     println!("  --image <path>         image path passed to SetImagePath before Start");
     println!("  --log <path>           log path passed to SetLogPath before Start");
     println!("  --iterations <n>       loop count for R02/R03 (default {DEFAULT_ITERATIONS})");
@@ -346,20 +367,144 @@ fn print_summary(report: &Arc<Mutex<Report>>, path: &PathBuf) {
     println!("report: {}", path.display());
 }
 
+struct DriverSession {
+    device: Option<Device>,
+    loaded: bool,
+    service: String,
+    keep: bool,
+    report: Arc<Mutex<Report>>,
+}
+
+impl DriverSession {
+    fn new(options: &Options, report: Arc<Mutex<Report>>) -> Self {
+        let driver_path = PathBuf::from(&options.driver_path);
+        Self {
+            device: None,
+            loaded: false,
+            service: driver::service_name_from_path(&driver_path, &options.service_name),
+            keep: options.keep_driver,
+            report,
+        }
+    }
+
+    fn open(&mut self, options: &Options) -> Result<(), Status> {
+        if let Ok(device) = Device::open() {
+            push_phase(&self.report, "device opened (existing driver)");
+            self.device = Some(device);
+            return Ok(());
+        }
+
+        if !options.load_driver {
+            return self.block(
+                String::from("device \\\\.\\Noumen not found and --no-load-driver was specified"),
+            );
+        }
+
+        let path = PathBuf::from(&options.driver_path);
+        if !path.is_file() {
+            return self.block(format!(
+                "driver not found at {}; run from target\\deviceio or pass --driver <path>",
+                path.display()
+            ));
+        }
+
+        push_phase(
+            &self.report,
+            format!("loading driver {} as service {}", path.display(), self.service),
+        );
+        if let Err(error) = driver::nt_load_driver(&self.service, &path) {
+            return self.block(format!(
+                "failed to load driver {}: {error}",
+                path.display()
+            ));
+        }
+        self.loaded = true;
+
+        let mut last_error = String::new();
+        for _ in 0..20 {
+            match Device::open() {
+                Ok(device) => {
+                    push_phase(&self.report, "device opened after driver load");
+                    self.device = Some(device);
+                    return Ok(());
+                }
+                Err(error) => {
+                    last_error = error.to_string();
+                    thread::sleep(Duration::from_millis(50));
+                }
+            }
+        }
+
+        self.block(format!(
+            "driver loaded but device \\\\.\\Noumen is still unavailable: {last_error}"
+        ))
+    }
+
+    fn block(&mut self, message: String) -> Result<(), Status> {
+        push_phase(&self.report, message.clone());
+        let mut report = self.report.lock().expect("report mutex poisoned");
+        report.mark_overall(Status::Blocked, message);
+        report.finish();
+        Err(Status::Blocked)
+    }
+}
+
+impl Drop for DriverSession {
+    fn drop(&mut self) {
+        if !self.loaded || self.keep {
+            return;
+        }
+
+        let state = self
+            .device
+            .as_ref()
+            .and_then(|device| device.get_info().ok())
+            .map(|info| info.state);
+
+        if state.is_some() && state != Some(device::STATE_UNLOADED) {
+            push_phase(
+                &self.report,
+                format!(
+                    "driver left loaded because hypervisor state is {}",
+                    self.device
+                        .as_ref()
+                        .and_then(|device| device.get_info().ok())
+                        .map_or("unknown", |info| info.state_name())
+                ),
+            );
+            return;
+        }
+
+        self.device.take();
+
+        match driver::nt_unload_driver(&self.service) {
+            Ok(()) => push_phase(&self.report, format!("driver unloaded ({})", self.service)),
+            Err(error) => {
+                push_phase(
+                    &self.report,
+                    format!("driver unload failed ({}): {error}", self.service),
+                );
+                let mut report = self.report.lock().expect("report mutex poisoned");
+                if report.overall == Status::Pass || report.overall == Status::Skip {
+                    report.mark_overall(
+                        Status::InfraError,
+                        format!("driver unload failed ({}): {error}", self.service),
+                    );
+                    report.finish();
+                }
+            }
+        }
+    }
+}
+
 fn run_worker(options: Options, report: Arc<Mutex<Report>>) -> Status {
     add_tests(&report, &options.tests);
 
-    let device = match Device::open() {
-        Ok(device) => device,
-        Err(error) => {
-            push_phase(&report, format!("device open failed: {error}"));
-            let mut report = report.lock().expect("report mutex poisoned");
-            report.mark_overall(Status::Blocked, format!("device open failed: {error}"));
-            report.finish();
-            return Status::Blocked;
-        }
-    };
-    push_phase(&report, "device opened");
+    let mut session = DriverSession::new(&options, Arc::clone(&report));
+    if let Err(status) = session.open(&options) {
+        return status;
+    }
+    let device = session.device.as_ref().expect("device opened");
 
     if let Err(error) = device.ping(0x1234_5678) {
         push_phase(&report, format!("driver ping failed: {error}"));
@@ -562,7 +707,19 @@ fn initialize_hypervisor(
     }
 
     if !options.image.is_empty() {
-        if let Err(error) = device.set_image_path(&PathBuf::from(&options.image)) {
+        let image = PathBuf::from(&options.image);
+        if !image.is_file() {
+            let message = format!(
+                "hypervisor image not found at {}; run from target\\deviceio or pass --image <path>",
+                image.display()
+            );
+            push_phase(report, message.clone());
+            let mut report = report.lock().expect("report mutex poisoned");
+            report.mark_overall(Status::Blocked, message);
+            report.finish();
+            return Err(Status::Blocked);
+        }
+        if let Err(error) = device.set_image_path(&image) {
             push_phase(report, format!("SetImagePath failed: {error}"));
             let mut report = report.lock().expect("report mutex poisoned");
             report.mark_overall(Status::InfraError, format!("SetImagePath failed: {error}"));
