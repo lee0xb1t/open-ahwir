@@ -33,14 +33,13 @@
 .equ GC_R15,   120
 .equ GC_CR2,   128
 .equ GC_CR8,   136
-# GuestContext 保留 XMM 区域（0xC0..0x1BF），但 stub 不保存 XMM；root 不得使用 SSE/XMM。
 # Host DR values saved around VMRUN.
-.equ GC_HOST_DR0, 448
-.equ GC_HOST_DR1, 456
-.equ GC_HOST_DR2, 464
-.equ GC_HOST_DR3, 472
-.equ GC_HOST_DR6, 480
-.equ GC_HOST_DR7, 488
+.equ GC_HOST_DR0, 176
+.equ GC_HOST_DR1, 184
+.equ GC_HOST_DR2, 192
+.equ GC_HOST_DR3, 200
+.equ GC_HOST_DR6, 208
+.equ GC_HOST_DR7, 216
 
 # VMCB state-save offsets (0x400 + relative offset).
 .equ VMCB_SAVE_RIP, 0x578

@@ -36,20 +36,20 @@ impl HostState {
         Ok(())
     }
 
-    fn idt_page(&self) -> memory::Page<idt::InterruptDescriptorTable> {
-        self.idt
+    fn idt_page(&self) -> &memory::Page<idt::InterruptDescriptorTable> {
+        &self.idt
     }
 
-    fn gdt_page(&self) -> memory::Page<gdt::GlobalDescriptorTable<{ segment::MAX_GDT_ENTRY }>> {
-        self.gdt
+    fn gdt_page(&self) -> &memory::Page<gdt::GlobalDescriptorTable<{ segment::MAX_GDT_ENTRY }>> {
+        &self.gdt
     }
 
-    fn tss_page(&self) -> memory::Page<tss::TaskStateSegment> {
-        self.tss
+    fn tss_page(&self) -> &memory::Page<tss::TaskStateSegment> {
+        &self.tss
     }
 
-    fn stack_page(&self) -> memory::Page<u8> {
-        self.stack
+    fn stack_page(&self) -> &memory::Page<u8> {
+        &self.stack
     }
 
     pub fn idt_base(&self) -> VirtAddr {

@@ -33,7 +33,7 @@ impl NptData {
         Self {
             pml4: Page::empty(),
             pdpt: Page::empty(),
-            tables: [Page::empty(); MAX_PDPT],
+            tables: [const { Page::empty() }; MAX_PDPT],
             used: 0,
             use_1gb: false,
             ncr3: 0,
@@ -48,7 +48,7 @@ impl NptData {
     }
 
     /// Build the identity map: 1 GiB or 2 MiB pages, RWX, user bit set.
-    pub fn prepare(&mut self) {
+    pub fn prepare(&mut self) -> HvResult<()> {
         let bits = (x86::cpuid::cpuid!(0x8000_0008).eax & 0xff).clamp(32, 52);
         let max_phyaddr = 1u64 << bits;
 
@@ -66,12 +66,13 @@ impl NptData {
             for i in 0..entries {
                 let mut page = match memory::alloc::<[NptEntry; ENTRY_COUNT]>() {
                     Ok(page) => page,
-                    Err(_) => break,
+                    Err(error) => return Err(error),
                 };
 
                 page.fill(NptEntry::new());
+                let page_phys = page.phys().as_u64();
                 self.tables[i] = page;
-                self.pml4[i] = NptEntry::table(page.phys().as_u64());
+                self.pml4[i] = NptEntry::table(page_phys);
                 self.used = i + 1;
 
                 for j in 0..ENTRY_COUNT {
@@ -88,12 +89,13 @@ impl NptData {
             for k in 0..tables {
                 let mut page = match memory::alloc::<[NptEntry; ENTRY_COUNT]>() {
                     Ok(page) => page,
-                    Err(_) => break,
+                    Err(error) => return Err(error),
                 };
 
                 page.fill(NptEntry::new());
+                let page_phys = page.phys().as_u64();
                 self.tables[k] = page;
-                self.pdpt[k] = NptEntry::table(page.phys().as_u64());
+                self.pdpt[k] = NptEntry::table(page_phys);
                 self.used = k + 1;
 
                 for j in 0..ENTRY_COUNT {
@@ -104,6 +106,7 @@ impl NptData {
         }
 
         self.ncr3 = self.pml4.phys().as_u64();
+        Ok(())
     }
 
     /// Physical address of the NPT root (VMCB `nested_cr3`).
@@ -119,20 +122,32 @@ impl NptData {
             return Ok(None);
         }
 
-        if !force_split {
-            if self.use_1gb && self.tables[index.pml4][index.pdpt].large_page() {
+        if self.use_1gb {
+            let pdpt = self.tables[index.pml4][index.pdpt];
+
+            if !pdpt.present() {
                 return Ok(None);
             }
 
-            if !self.use_1gb && self.tables[index.pdpt][index.pd].large_page() {
+            if pdpt.large_page() && !force_split {
                 return Ok(None);
             }
+        } else if !self.pdpt[index.pdpt].present() {
+            return Ok(None);
         }
 
-        self.split_pde(phys)?;
+        if force_split {
+            self.split_pde(phys)?;
+        }
 
         let pdes = self.pd_table_entry(index.pml4, index.pdpt);
-        let pfn = pdes[index.pd].pfn_4k();
+        let pde = pdes[index.pd];
+
+        if !pde.present() || pde.large_page() {
+            return Ok(None);
+        }
+
+        let pfn = pde.pfn_4k();
         let table = unsafe { table_mut::<NptEntry>(pfn) };
 
         Ok(Some(&mut table[index.pt]))
@@ -213,6 +228,14 @@ impl NptData {
             self.split_1gb(index.pml4, index.pdpt)?;
         }
 
+        if self.use_1gb {
+            if !self.tables[index.pml4][index.pdpt].present() {
+                return Err(HvError::InvalidPrameters);
+            }
+        } else if !self.pdpt[index.pdpt].present() {
+            return Err(HvError::InvalidPrameters);
+        }
+
         let pdes = self.pd_table_entry(index.pml4, index.pdpt);
         let pde = pdes[index.pd];
 
@@ -231,6 +254,7 @@ impl NptData {
             leaf.set_user(true);
             leaf.set_pwt(pde.pwt());
             leaf.set_pcd(pde.pcd());
+            leaf.set_pat_4k(pde.pat_large());
             leaf.set_accessed(pde.accessed());
             leaf.set_dirty(pde.dirty());
             leaf.set_global(pde.global());
@@ -257,7 +281,18 @@ impl NptData {
         let base = entry.pfn_1g() << 30;
 
         for (i, leaf) in table.iter_mut().enumerate() {
-            *leaf = NptEntry::leaf_2m(base + ((i as u64) << 21), entry.write(), entry.nx());
+            let mut child = NptEntry::leaf_2m(base + ((i as u64) << 21), entry.write(), entry.nx());
+
+            child.set_present(entry.present());
+            child.set_user(entry.user());
+            child.set_pwt(entry.pwt());
+            child.set_pcd(entry.pcd());
+            child.set_pat_large(entry.pat_large());
+            child.set_accessed(entry.accessed());
+            child.set_dirty(entry.dirty());
+            child.set_global(entry.global());
+
+            *leaf = child;
         }
 
         self.tables[pml4][pdpt] = NptEntry::table(page.phys().as_u64());

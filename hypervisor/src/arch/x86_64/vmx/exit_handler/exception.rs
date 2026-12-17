@@ -69,11 +69,10 @@ pub(super) fn handle_exception_or_nmi(
 }
 
 fn handle_nmi(vcpu: &mut Vcpu) -> EmulationResult<()> {
-    vcpu.host.queued_nmis += 1;
-
     let mut proc_based = vmcs::control::ProcBasedCtls::read()?;
     proc_based.set_nmi_window_exiting(true);
     proc_based.write_adjust()?;
+    vcpu.host.queued_nmis = vcpu.host.queued_nmis.saturating_add(1);
 
     Ok(())
 }
@@ -107,10 +106,9 @@ pub(super) fn handle_nmi_window(vcpu: &mut Vcpu) -> EmulationResult<()> {
     // decrement, otherwise it underflows to `u64::MAX` and we keep injecting
     // NMIs forever.
     if vcpu.host.queued_nmis > 0 {
-        vcpu.host.queued_nmis -= 1;
-
         // inject the NMI into the guest
         injection::inject_nmi()?;
+        vcpu.host.queued_nmis -= 1;
     }
 
     // Keep NMI-window exiting armed only while NMIs are still queued. Do it

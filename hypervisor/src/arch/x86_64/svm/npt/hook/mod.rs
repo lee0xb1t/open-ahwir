@@ -306,7 +306,7 @@ pub fn install_npt(svm: &mut SvmVcpu, va: u64, handler: u64, trampoline: u64, en
         return HookError::NoFreeSlot.as_u32();
     };
 
-    let generation = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
+    let generation = GENERATION.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
 
     if table[index].clean.virt().as_u64() == 0 {
         match memory::alloc::<[u8; PAGE_SIZE]>() {
@@ -587,7 +587,7 @@ fn install_byte_patch(svm: &mut SvmVcpu, va: u64, kind: u32, handler: u64) -> u3
         return HookError::NoFreeSlot.as_u32();
     };
 
-    let generation = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
+    let generation = GENERATION.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
 
     if kind == 3 {
         // DetourDirect: overwrite the entry with an absolute jump to a guest
@@ -838,7 +838,7 @@ pub fn remove(svm: &mut SvmVcpu, va: u64) -> u32 {
     };
 
     let entry = table[index].entry;
-    let generation = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
+    let generation = GENERATION.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
 
     // A pending single-step stop on this page must be undone first.
     {
@@ -1036,7 +1036,7 @@ pub fn handle_bp(svm: &mut SvmVcpu, ctx: &mut GuestContext) -> bool {
             let _ = svm.set_npt_view(page, NptView::OriginalExec, page >> 12);
         }
 
-        let hit = HITS.fetch_add(1, Ordering::Relaxed) + 1;
+        let hit = HITS.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
         hook_events::push_event(HookEvent {
             id: hit as u64,
             tsc: unsafe { core::arch::x86_64::_rdtsc() },
@@ -1085,7 +1085,7 @@ pub fn handle_bp(svm: &mut SvmVcpu, ctx: &mut GuestContext) -> bool {
         let _ = svm.set_npt_view(page, NptView::ShadowNx, entry.data_pfn);
         svm.vmcb.save.rip = entry.trampoline;
 
-        let hit = HITS.fetch_add(1, Ordering::Relaxed) + 1;
+        let hit = HITS.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
         hook_events::push_event(HookEvent {
             id: hit as u64,
             tsc: unsafe { core::arch::x86_64::_rdtsc() },
@@ -1201,7 +1201,7 @@ pub fn handle_bp(svm: &mut SvmVcpu, ctx: &mut GuestContext) -> bool {
     let page = entry.gpa & !PAGE_MASK;
     let _ = svm.set_npt_view(page, NptView::OriginalExec, page >> 12);
 
-    let hit = HITS.fetch_add(1, Ordering::Relaxed) + 1;
+    let hit = HITS.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
     push_hit_event(svm, &entry, hit as u64, bp_va, rip, ctx);
 
     if hit <= 4 {
@@ -1303,7 +1303,7 @@ fn handle_db_impl(svm: &mut SvmVcpu, aborted: bool) -> bool {
     if pending.once && !aborted {
         // One-shot: the byte was already restored at the hit; retire the slot
         // instead of re-arming it.
-        let generation = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
+        let generation = GENERATION.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
 
         {
             let mut table = HOOKS.lock();

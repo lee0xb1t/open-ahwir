@@ -292,9 +292,7 @@ impl IoInfo {
         Self {
             port: ((info1 >> 16) & 0xffff) as u16,
             size: match size_code {
-                0 => 1,
-                1 => 2,
-                3 => 4,
+                1 | 2 | 4 => size_code,
                 _ => 0,
             },
             string: info1 & (1 << 2) != 0,
@@ -388,7 +386,7 @@ mod tests {
 
     #[test]
     fn io_info_decodes_port_and_size() {
-        let info1 = 1 | (3 << 4) | (1 << 2) | (0x3f8 << 16);
+        let info1 = 1 | (4 << 4) | (1 << 2) | (0x3f8 << 16);
         let io = ExitInfo::new(SvmExitCode::IOIO, info1, 0xdead).io().unwrap();
 
         assert_eq!(io.port, 0x3f8);
@@ -397,6 +395,16 @@ mod tests {
         assert!(io.string);
         assert!(!io.rep);
         assert_eq!(io.next_rip, 0xdead);
+    }
+
+    #[test]
+    fn io_info_rejects_reserved_size_codes() {
+        for size_code in [0, 3, 5, 6, 7] {
+            let info1 = 1 | (size_code << 4);
+            let io = ExitInfo::new(SvmExitCode::IOIO, info1, 0).io().unwrap();
+
+            assert_eq!(io.size, 0);
+        }
     }
 
     #[test]

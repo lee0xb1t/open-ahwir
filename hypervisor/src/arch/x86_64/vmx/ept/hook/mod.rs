@@ -73,6 +73,7 @@ pub use violation::handle_ept_violation;
 pub(crate) fn map_ept_error(error: crate::error::HvError) -> HookError {
     match error {
         crate::error::HvError::EptInvalidationFail(_) => HookError::InvalidationFail,
+        crate::error::HvError::InvalidPrameters => HookError::InvalidAddress,
         _ => HookError::NoMemory,
     }
 }

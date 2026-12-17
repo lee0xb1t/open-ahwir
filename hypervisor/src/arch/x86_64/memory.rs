@@ -67,7 +67,7 @@ const _: () = assert!(size_of::<PageFrame>() == PAGE_SIZE);
 const _: () = assert!(align_of::<PageFrame>() == PAGE_SIZE);
 
 unsafe extern "C" {
-    static noumen_pool: [PageFrame; POOL_PAGES];
+    static mut noumen_pool: [PageFrame; POOL_PAGES];
     static noumen_pfns: [u64; POOL_PAGES];
 }
 
@@ -132,18 +132,10 @@ impl<T> Page<T> {
         self.virt.as_mut_ptr()
     }
 
-    pub fn zero(&self) {
+    pub fn zero(&mut self) {
         unsafe { ptr::write_bytes(self.virt.as_mut_ptr::<u8>(), 0, self.size()) }
     }
 }
-
-impl<T> Clone for Page<T> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<T> Copy for Page<T> {}
 
 impl<T> Deref for Page<T> {
     type Target = T;
@@ -184,6 +176,10 @@ impl BumpAllocator {
     pub fn alloc_pages<T>(&mut self, count: usize) -> HvResult<Page<T>> {
         assert!(self.initialized, "page pool allocated before init()");
 
+        if align_of::<T>() > PAGE_SIZE {
+            return Err(HvError::InvalidPrameters);
+        }
+
         if count == 0 || count < pages_for::<T>() {
             return Err(HvError::InvalidPrameters);
         }
@@ -197,11 +193,12 @@ impl BumpAllocator {
             return Err(HvError::NotEnoughMemory);
         }
 
-        let page = Page::<T>::new(
-            VirtAddr::from_ptr(unsafe { &noumen_pool[self.next] }),
-            self.next,
-            count,
-        );
+        let slot = unsafe {
+            core::ptr::addr_of_mut!(noumen_pool)
+                .cast::<PageFrame>()
+                .add(self.next)
+        };
+        let mut page = Page::<T>::new(VirtAddr::from_ptr(slot), self.next, count);
         self.next = end;
 
         page.zero();

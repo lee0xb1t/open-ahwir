@@ -169,15 +169,12 @@ fn install_new_slot(
     let stolen_len = draft.detour_stolen_len;
     let origin_va = draft.trampoline_va;
 
-    let fake = table[index].fake;
-    let fake2 = table[index].fake2;
-    let trampoline_page = table[index].trampoline;
-
+    let old_slot = core::mem::replace(&mut table[index], HookSlot::empty());
     table[index] = HookSlot {
         entry: draft,
-        fake,
-        fake2,
-        trampoline: trampoline_page,
+        fake: old_slot.fake,
+        fake2: old_slot.fake2,
+        trampoline: old_slot.trampoline,
     };
     publish_page_markers(index, &table[index].entry);
 

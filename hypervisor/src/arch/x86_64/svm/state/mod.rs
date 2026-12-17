@@ -144,6 +144,8 @@ impl SvmVcpu {
 impl SvmVcpu {
     pub fn setup(&mut self, host: &HostState, vcpu: *const Vcpu) -> HvResult<()> {
         self.capture_guest_state();
+        #[cfg(feature = "svm-npt")]
+        self.npt.prepare()?;
         self.enable()?;
         self.switch_root(vcpu);
         self.assign_asid(vcpu)?;

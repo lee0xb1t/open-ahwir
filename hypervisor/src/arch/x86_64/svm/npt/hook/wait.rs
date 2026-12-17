@@ -476,7 +476,11 @@ pub fn timeout_ticks(timeout_ms: u64, tsc_hz: u64) -> u64 {
 
     let hz = if tsc_hz == 0 { 1 } else { tsc_hz };
 
-    timeout_ms.saturating_mul(hz) / 1_000
+    if let Some(ticks) = timeout_ms.checked_mul(hz) {
+        ticks / 1_000
+    } else {
+        ((timeout_ms as u128 * hz as u128) / 1_000).min(u64::MAX as u128) as u64
+    }
 }
 
 /// Snapshot of the VMCB registers used to build a [`WaitContext`].

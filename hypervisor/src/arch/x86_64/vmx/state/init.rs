@@ -26,7 +26,7 @@ impl VmxVcpu {
         self.setup_msr_bitmap();
 
         #[cfg(feature = "vmx-ept")]
-        self.ept.prepare();
+        self.ept.prepare()?;
 
         Ok(())
     }

@@ -59,7 +59,7 @@ impl Vmxon {
         assert_eq!(
             addr.as_u64() % 0x1000,
             0,
-            "The VMXON region must be aligned to an 8-byte boundary."
+            "The VMXON region must be aligned to a 4-KiB boundary."
         );
         addr.as_ptr() as *const Self
     }
@@ -68,7 +68,7 @@ impl Vmxon {
         assert_eq!(
             addr.as_u64() % 0x1000,
             0,
-            "The VMXON region must be aligned to an 8-byte boundary."
+            "The VMXON region must be aligned to a 4-KiB boundary."
         );
         addr.as_mut_ptr() as *mut Self
     }
@@ -92,6 +92,7 @@ impl Vmxon {
 
 // VMCS Region
 bitfield::bitfield! {
+    #[repr(transparent)]
     #[derive(Clone, Copy, Debug)]
     pub struct VmcsHeader(u32);
 
@@ -140,7 +141,7 @@ impl Vmcs {
         assert_eq!(
             addr.as_u64() % 0x1000,
             0,
-            "The VMCS region must be aligned to an 8-byte boundary."
+            "The VMCS region must be aligned to a 4-KiB boundary."
         );
 
         addr.as_ptr() as *const Self
@@ -150,7 +151,7 @@ impl Vmcs {
         assert_eq!(
             addr.as_u64() % 0x1000,
             0,
-            "The VMCS region must be aligned to an 8-byte boundary."
+            "The VMCS region must be aligned to a 4-KiB boundary."
         );
         addr.as_mut_ptr() as *mut Self
     }

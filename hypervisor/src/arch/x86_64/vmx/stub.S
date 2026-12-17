@@ -20,7 +20,14 @@
 .equ GC_R15,   120
 .equ GC_CR2,   128
 .equ GC_CR8,   136
-# GuestContext 保留 XMM 区域（0xC0..0x1BF），但 stub 不保存 XMM；root 不得使用 SSE/XMM。
+.equ GC_RSP_SLOT, 32
+.equ GC_HOST_DR0, 176
+.equ GC_HOST_DR1, 184
+.equ GC_HOST_DR2, 192
+.equ GC_HOST_DR3, 200
+.equ GC_HOST_DR6, 208
+.equ GC_HOST_DR7, 216
+# stub 不保存 XMM；root 不得使用 SSE/XMM。
 
 .text
 .globl vm_exit
@@ -33,7 +40,7 @@
 
 vm_exit:
     # 所有 VM-exit 都走 C：这里只构造 GuestContext。
-    subq    $0x1C0, %rsp
+    subq    $0xE0, %rsp
 
     movq    %rax, GC_RAX(%rsp)
     movq    %rdx, GC_RDX(%rsp)
@@ -68,6 +75,13 @@ vm_exit:
 
     # 隔离：进入 C 前清空 DR0-3。
     xorl    %eax, %eax
+    movq    %rax, GC_RSP_SLOT(%rsp)
+    movq    %rax, GC_HOST_DR0(%rsp)
+    movq    %rax, GC_HOST_DR1(%rsp)
+    movq    %rax, GC_HOST_DR2(%rsp)
+    movq    %rax, GC_HOST_DR3(%rsp)
+    movq    %rax, GC_HOST_DR6(%rsp)
+    movq    %rax, GC_HOST_DR7(%rsp)
     movq    %rax, %dr0
     movq    %rax, %dr1
     movq    %rax, %dr2
@@ -111,7 +125,7 @@ vm_exit:
     movq    GC_R15(%rsp), %r15
     jnz     vm_stop
 
-    addq    $0x1C0, %rsp
+    addq    $0xE0, %rsp
     vmresume
 
 vmresume_failed:

@@ -20,7 +20,7 @@ pub fn handle_host_interrupt(frame: &mut TrapFrame) {
     if let Ok(vec) = ExceptionVector::try_from(frame.vector as u8) {
         match vec {
             ExceptionVector::NonMaskableInterrupt => {
-                let count = HOST_NMIS.fetch_add(1, Ordering::Relaxed) + 1;
+                let count = HOST_NMIS.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
 
                 // NMI-window exiting is VMX-only. On AMD there is no window
                 // control to arm (and no VMCS to read); just account for it.

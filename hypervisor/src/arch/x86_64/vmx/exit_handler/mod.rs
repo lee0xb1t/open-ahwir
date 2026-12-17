@@ -111,7 +111,7 @@ fn advance_rip() -> EmulationResult<u64> {
     let inst_len = VmxExitInstructionLength::read()?;
 
     let old_rip = guest_rip.as_raw();
-    let mut new_rip = old_rip + inst_len.as_raw();
+    let mut new_rip = old_rip.wrapping_add(inst_len.as_raw());
 
     // handle wrap-around for 32-bit addresses
     // https://patchwork.kernel.org/project/kvm/patch/20200427165917.31799-1-pbonzini@redhat.com/

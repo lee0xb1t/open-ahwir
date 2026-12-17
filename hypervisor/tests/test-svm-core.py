@@ -108,9 +108,30 @@ def main(argv: list[str]) -> int:
             cwd=str(temp),
             env=env,
             check=False,
+            capture_output=True,
+            text=True,
         )
+        if offline.stdout:
+            print(offline.stdout, end="")
+        if offline.stderr:
+            print(offline.stderr, end="", file=sys.stderr)
+
         if offline.returncode != 0:
-            print("offline test run failed; retrying with registry access")
+            stderr = offline.stderr.lower()
+            needs_registry = any(
+                marker in stderr
+                for marker in (
+                    "no matching package",
+                    "failed to download",
+                    "attempting to make an http request",
+                    "offline mode",
+                    "no such host",
+                )
+            )
+            if not needs_registry:
+                return offline.returncode
+
+            print("offline dependency resolution failed; retrying with registry access")
             online = subprocess.run(
                 [cargo, "test"],
                 cwd=str(temp),

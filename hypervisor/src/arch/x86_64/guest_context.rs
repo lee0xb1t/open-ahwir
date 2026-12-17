@@ -91,25 +91,6 @@ pub struct GuestContext {
     pub dr1: u64,
     pub dr2: u64,
     pub dr3: u64,
-    pub _pad3: [u8; 16], // padding: 让 XMM 区保持在 192 偏移
-
-    // SSE registers (16 bytes alignment)
-    pub xmm0: u128,
-    pub xmm1: u128,
-    pub xmm2: u128,
-    pub xmm3: u128,
-    pub xmm4: u128,
-    pub xmm5: u128,
-    pub xmm6: u128,
-    pub xmm7: u128,
-    pub xmm8: u128,
-    pub xmm9: u128,
-    pub xmm10: u128,
-    pub xmm11: u128,
-    pub xmm12: u128,
-    pub xmm13: u128,
-    pub xmm14: u128,
-    pub xmm15: u128,
 
     /// Host DR values saved by the SVM stub around VMRUN (DR0–DR3/DR6 are not
     /// switched automatically; DR7 is).
@@ -195,13 +176,12 @@ impl GuestContext {
 }
 
 const _: () = {
-    assert!(size_of::<GuestContext>() == 0x1F0);
+    assert!(size_of::<GuestContext>() == 0xE0);
     assert!(offset_of!(GuestContext, rax) == 0x00);
     assert!(offset_of!(GuestContext, r15) == 0x78);
     assert!(offset_of!(GuestContext, cr2) == 0x80);
     assert!(offset_of!(GuestContext, dr0) == 0x90);
     assert!(offset_of!(GuestContext, dr3) == 0xA8);
-    assert!(offset_of!(GuestContext, xmm0) == 0xC0);
-    assert!(offset_of!(GuestContext, host_dr0) == 0x1C0);
-    assert!(offset_of!(GuestContext, host_dr7) == 0x1E8);
+    assert!(offset_of!(GuestContext, host_dr0) == 0xB0);
+    assert!(offset_of!(GuestContext, host_dr7) == 0xD8);
 };

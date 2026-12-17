@@ -71,10 +71,8 @@ impl SvmVcpu {
         // `VMRUN` saves it into HSAVE and restores it on every exit.
         guest::switch_to_host_cr3(crate::hv::get_host_cr3());
 
-        // Identity NPT covers `min(MAXPHYADDR, 64 GiB)`; the guest CR3 was captured above;
-        // `VMRUN` loads it while the NPT root lives in `nested_cr3`.
-        #[cfg(feature = "svm-npt")]
-        self.npt.prepare();
+        // Identity NPT covers `min(MAXPHYADDR, 64 GiB)`; it is built before
+        // entering the host page table and before SVM is enabled.
     }
 
     pub(super) fn assign_asid(&mut self, vcpu: *const Vcpu) -> HvResult<()> {

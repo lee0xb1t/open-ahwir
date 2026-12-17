@@ -97,7 +97,7 @@ impl SegmentSelector {
 
     /// Check if this is a null selector.
     pub fn is_null(&self) -> bool {
-        self.0 == 0
+        self.0 & 0xfffc == 0
     }
 
     /// Check if this is a null selector.
@@ -257,7 +257,8 @@ impl SegmentDescriptor64 {
 
     /// Check if the descriptor is null (all zeros).
     pub fn is_null(&self) -> bool {
-        self.base_address_low == 0
+        self.limit_low == 0
+            && self.base_address_low == 0
             && self.flags.bits() == 0
             && self.base_address_upper == 0
             && self.reversed == 0
@@ -294,16 +295,24 @@ pub fn segment_base(gdtr: &Gdtr, selector: &SegmentSelector) -> u64 {
 }
 
 pub fn segment_limit(selector: &SegmentSelector) -> u32 {
+    try_segment_limit(selector).unwrap_or(0)
+}
+
+/// Read a segment limit with `LSL`; `None` means the selector is unusable.
+pub fn try_segment_limit(selector: &SegmentSelector) -> Option<u32> {
     let limit: u32;
+    let failed: u8;
     unsafe {
         asm!(
             "lsl {limit:e}, {selector:x}",
+            "setz {failed}",
             limit = out(reg) limit,
+            failed = out(reg_byte) failed,
             selector = in(reg) selector.raw(),
-            options(nostack, preserves_flags)
+            options(nostack)
         );
     }
-    limit
+    (failed == 0).then_some(limit)
 }
 
 bitfield::bitfield! {

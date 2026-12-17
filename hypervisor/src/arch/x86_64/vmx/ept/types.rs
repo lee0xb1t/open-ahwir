@@ -22,8 +22,8 @@ bitfield::bitfield! {
     pub _, _: 9;
     pub user_mode_execute, set_user_mode_execute: 10;
     pub _, _: 11;
-    pub pfn, set_pfn: 47, 12;
-    pub _, _: 63, 48;
+    pub pfn, set_pfn: 51, 12;
+    pub _, _: 63, 52;
 }
 
 bitfield::bitfield! {
@@ -40,8 +40,8 @@ bitfield::bitfield! {
     pub _, _: 9;
     pub user_mode_execute, set_user_mode_execute: 10;
     pub _, _: 11;
-    pub pfn, set_pfn: 47, 12;
-    pub _, _: 63, 48;
+    pub pfn, set_pfn: 51, 12;
+    pub _, _: 63, 52;
 }
 
 bitfield::bitfield! {
@@ -58,8 +58,8 @@ bitfield::bitfield! {
     pub _, _: 9;
     pub user_mode_execute, set_user_mode_execute: 10;
     pub _, _: 11;
-    pub pfn, set_pfn: 47, 12;
-    pub _, _: 63, 48;
+    pub pfn, set_pfn: 51, 12;
+    pub _, _: 63, 52;
 }
 
 bitfield::bitfield! {
@@ -78,8 +78,8 @@ bitfield::bitfield! {
     pub dirty, set_dirty: 9;
     pub user_mode_execute, set_user_mode_execute: 10;
     pub _, _: 20, 11;
-    pub pfn, set_pfn: 47, 21;
-    pub _, _: 56, 48;
+    pub pfn, set_pfn: 51, 21;
+    pub _, _: 56, 52;
     pub verify_guest_paging, set_verify_guest_paging: 57;
     pub paging_write_access, set_paging_write_access: 58;
     pub _, _: 59;
@@ -104,8 +104,8 @@ bitfield::bitfield! {
     pub dirty, set_dirty: 9;
     pub user_mode_execute, set_user_mode_execute: 10;
     pub _, _: 11;
-    pub pfn, set_pfn: 47, 12;
-    pub _, _: 56, 48;
+    pub pfn, set_pfn: 51, 12;
+    pub _, _: 56, 52;
     pub verify_guest_paging, set_verify_guest_paging: 57;
     pub paging_write_access, set_paging_write_access: 58;
     pub _, _: 59;
@@ -126,8 +126,8 @@ bitfield::bitfield! {
     pub enable_access_and_dirty_flags, set_enable_access_and_dirty_flags: 6;
     pub enable_supervisor_shadow_stack_pages, set_enable_supervisor_shadow_stack_pages: 7;
     pub _, _: 11, 8;
-    pub pfn, set_pfn: 47, 12;
-    pub _, _: 63, 48;
+    pub pfn, set_pfn: 51, 12;
+    pub _, _: 63, 52;
 }
 
 macro_rules! impl_raw {
@@ -164,7 +164,11 @@ impl Eptp {
     pub const PAGE_WALK_LENGTH_4: u64 = 3;
 
     pub const fn from_pfn(pfn: u64) -> Self {
-        Self((pfn << 12) | (Self::PAGE_WALK_LENGTH_4 << 3) | MemoryType::WriteBack as u64)
+        Self(
+            ((pfn & 0x0000_00ff_ffff_ffff) << 12)
+                | (Self::PAGE_WALK_LENGTH_4 << 3)
+                | MemoryType::WriteBack as u64,
+        )
     }
 }
 
@@ -214,5 +218,19 @@ mod tests {
         let table = EptPde::from_raw((1 << 1) | (0x400 << 12));
         assert_eq!(table.pfn(), 0x400);
         assert!(table.write());
+    }
+
+    #[test]
+    fn pfn_round_trips_through_bit_51() {
+        let pfn = 0xABCDE_F0123;
+        let mut pte = EptPte::new();
+        pte.set_pfn(pfn);
+
+        assert_eq!(pte.pfn(), pfn);
+        assert_eq!(pte.as_raw() & (1 << 51), 1 << 51);
+        assert_eq!(pte.as_raw() & (1 << 52), 0);
+
+        let eptp = Eptp::from_pfn(pfn);
+        assert_eq!(eptp.pfn(), pfn);
     }
 }

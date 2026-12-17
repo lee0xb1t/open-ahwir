@@ -46,7 +46,7 @@ fn kernel_pfns() -> Option<&'static [u64]> {
 /// 把当前 vCPU 的 EPT 里所有内核镜像页映射到 dummy 页。
 pub fn hide(vmx: &mut VmxVcpu, cpu_id: u32) -> Result<u32, HookError> {
     let hidden = apply(vmx, cpu_id)?;
-    let generation = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
+    let generation = GENERATION.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
 
     crate::arch::x86_64::vmx::state::bump_exit_sync_generation();
     vmx.hide_self_generation = generation;
@@ -108,6 +108,7 @@ fn apply(vmx: &mut VmxVcpu, cpu_id: u32) -> Result<u32, HookError> {
 fn map_ept_error(error: crate::error::HvError) -> HookError {
     match error {
         crate::error::HvError::EptInvalidationFail(_) => HookError::InvalidationFail,
+        crate::error::HvError::InvalidPrameters => HookError::InvalidAddress,
         _ => HookError::NoMemory,
     }
 }

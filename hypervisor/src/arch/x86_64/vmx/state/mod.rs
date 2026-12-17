@@ -327,12 +327,13 @@ impl VmxVcpu {
         use crate::arch::x86_64::vmx::stub;
         let vm_launch = unsafe { stub::vm_launch() };
         if !vm_launch {
-            let inst_err = instruction::InstructionError::read();
-            klog!(
-                "VMLAUNCH failed. Instruction error = 0x{:x}.",
-                inst_err.unwrap().as_raw()
-            );
-            instruction::vmxoff().unwrap();
+            let inst_err = instruction::InstructionError::read()
+                .map(|error| error.as_raw())
+                .unwrap_or(0);
+            klog!("VMLAUNCH failed. Instruction error = 0x{inst_err:x}.");
+            if let Err(error) = instruction::vmxoff() {
+                klog!("VMXOFF after failed VMLAUNCH: {error}");
+            }
             return Err(HvError::VmlaunchFail);
         }
 

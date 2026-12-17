@@ -40,7 +40,7 @@ fn kernel_pfns() -> Option<&'static [u64]> {
 /// Hide every image page on this vCPU. Returns the number of pages hidden.
 pub fn hide(svm: &mut SvmVcpu) -> Result<u32, HookError> {
     let hidden = apply(svm)?;
-    let generation = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
+    let generation = GENERATION.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
 
     svm.hide_self_generation = generation;
 

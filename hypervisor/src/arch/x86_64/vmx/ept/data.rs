@@ -43,7 +43,7 @@ impl EptData {
     pub const fn new() -> Self {
         Self {
             pml4: Page::empty(),
-            pdpts: [Page::empty(); EPT_PML4_COUNT],
+            pdpts: [const { Page::empty() }; EPT_PML4_COUNT],
             dummy: Page::empty(),
             eptp: Eptp::new(),
             pdpt_used: 0,
@@ -63,11 +63,11 @@ impl EptData {
     /// Builds the identity map with 1 GiB pages, typed from the MTRRs.
     ///
     /// Covers `1 << MAXPHYADDR`, rounded up to whole 512 GiB PML4 entries.
-    pub fn prepare(&mut self) {
+    pub fn prepare(&mut self) -> HvResult<()> {
         if crate::hv::ept_1gb_pages() {
-            self.prepare_1gb();
+            self.prepare_1gb()?;
         } else {
-            self.prepare_2mb();
+            self.prepare_2mb()?;
         }
 
         self.eptp = Eptp::from_pfn(self.pml4.pfn());
@@ -77,9 +77,11 @@ impl EptData {
             self.eptp.pfn(),
             self.eptp.as_raw()
         );
+
+        Ok(())
     }
 
-    fn prepare_1gb(&mut self) {
+    fn prepare_1gb(&mut self) -> HvResult<()> {
         self.pdpt_used = pml4_entries_needed();
 
         klog!(
@@ -97,12 +99,13 @@ impl EptData {
         for i in 0..self.pdpt_used {
             let pdpt = match memory::alloc::<[EptPdpte; EPT_ENTRY_COUNT]>() {
                 Ok(page) => page,
-                Err(_) => {
+                Err(error) => {
                     klog!("EPT: out of memory for the identity map");
-                    return;
+                    return Err(error);
                 }
             };
 
+            let pdpt_pfn = pdpt.pfn();
             self.pdpts[i] = pdpt;
             self.pdpts[i].fill(EptPdpte::new());
 
@@ -111,7 +114,7 @@ impl EptData {
             pml4e.set_write(true);
             pml4e.set_execute(true);
             pml4e.set_user_mode_execute(true);
-            pml4e.set_pfn(pdpt.pfn());
+            pml4e.set_pfn(pdpt_pfn);
 
             for j in 0..EPT_ENTRY_COUNT {
                 let addr = ((i as u64) << EPT_PML4_SHIFT) | ((j as u64) << EPT_1GB_SHIFT);
@@ -127,9 +130,9 @@ impl EptData {
 
                 let page = match memory::alloc::<[EptPde2mb; EPT_ENTRY_COUNT]>() {
                     Ok(page) => page,
-                    Err(_) => {
+                    Err(error) => {
                         klog!("EPT: out of memory for the identity map");
-                        return;
+                        return Err(error);
                     }
                 };
 
@@ -164,6 +167,7 @@ impl EptData {
         }
 
         klog!("EPT: {} mixed 1 GiB region(s) split to 2 MiB leaves", mixed);
+        Ok(())
     }
 
     pub fn eptp(&self) -> Eptp {
@@ -359,7 +363,7 @@ impl EptData {
         Ok(())
     }
 
-    fn prepare_2mb(&mut self) {
+    fn prepare_2mb(&mut self) -> HvResult<()> {
         let bytes = crate::hv::ept_coverage().max(64 << 20);
         let pdptes = (bytes.div_ceil(EPT_1GB_SIZE) as usize).clamp(1, EPT_ENTRY_COUNT * EPT_PML4_COUNT);
 
@@ -380,12 +384,13 @@ impl EptData {
         for i in 0..self.pdpt_used {
             let pdpt = match memory::alloc::<[EptPdpte; EPT_ENTRY_COUNT]>() {
                 Ok(page) => page,
-                Err(_) => {
+                Err(error) => {
                     klog!("EPT: out of memory for the identity map");
-                    return;
+                    return Err(error);
                 }
             };
 
+            let pdpt_pfn = pdpt.pfn();
             self.pdpts[i] = pdpt;
             self.pdpts[i].fill(EptPdpte::new());
 
@@ -394,7 +399,7 @@ impl EptData {
             pml4e.set_write(true);
             pml4e.set_execute(true);
             pml4e.set_user_mode_execute(true);
-            pml4e.set_pfn(pdpt.pfn());
+            pml4e.set_pfn(pdpt_pfn);
 
             let count = left.min(EPT_ENTRY_COUNT);
             left -= count;
@@ -402,9 +407,9 @@ impl EptData {
             for j in 0..count {
                 let page = match memory::alloc::<[EptPde2mb; EPT_ENTRY_COUNT]>() {
                     Ok(page) => page,
-                    Err(_) => {
+                    Err(error) => {
                         klog!("EPT: out of memory for the identity map");
-                        return;
+                        return Err(error);
                     }
                 };
 
@@ -438,6 +443,8 @@ impl EptData {
                 self.pdpts[i][j] = EptPdpte::from_raw(table.as_raw());
             }
         }
+
+        Ok(())
     }
 
     /// Returns the 2 MiB PDE table for one 1 GiB region, splitting it first.

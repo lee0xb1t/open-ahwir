@@ -36,7 +36,10 @@ pub(super) fn emulate_rdmsr(vcpu: &mut Vcpu, context: &mut GuestContext) -> Emul
         && vcpu.backend.as_vmx().cet.get(msr).is_some()
     {
         let mut exception_info = HostExceptionInfo::new();
-        let value = safe_routine::rdmsr_safe(&mut exception_info, msr).unwrap_or(0);
+        let value = match safe_routine::rdmsr_safe(&mut exception_info, msr) {
+            Some(value) if !exception_info.has_occurred => value,
+            _ => return Err(EmulationError::gp(0)),
+        };
 
         context.rax = value & 0xffff_ffff;
         context.rdx = (value >> 32) & 0xffff_ffff;
