@@ -72,7 +72,15 @@ typedef enum _NOUMEN_COMMAND
     // uapp 测试页发送并显示结果。
     //
     NoumenCommandEptTest = 16,
-    NoumenCommandMax = 17
+    //
+    // 在当前虚拟化处理器上执行 HideSelf，并返回隐藏页数/错误码。
+    //
+    NoumenCommandHideSelf = 17,
+    //
+    // 通过 VMCALL 0x2A 获取当前 vCPU 的运行时状态快照。
+    //
+    NoumenCommandRuntimeState = 18,
+    NoumenCommandMax = 19
 } NOUMEN_COMMAND;
 
 #pragma pack(push, 8)
@@ -190,6 +198,48 @@ typedef struct _NOUMEN_EPT_TEST_RESPONSE
     ULONG Reserved0;
     ULONG Reserved1;
 } NOUMEN_EPT_TEST_RESPONSE, *PNOUMEN_EPT_TEST_RESPONSE;
+
+#define NOUMEN_RUNTIME_STATE_VERSION 1UL
+
+typedef struct _NOUMEN_HIDE_SELF_REQUEST
+{
+    ULONG Processor;
+    ULONG Reserved;
+} NOUMEN_HIDE_SELF_REQUEST, *PNOUMEN_HIDE_SELF_REQUEST;
+
+typedef struct _NOUMEN_HIDE_SELF_RESPONSE
+{
+    UINT64 Reply;
+    ULONG Processor;
+    ULONG Reserved;
+} NOUMEN_HIDE_SELF_RESPONSE, *PNOUMEN_HIDE_SELF_RESPONSE;
+
+typedef struct _NOUMEN_RUNTIME_STATE_REQUEST
+{
+    ULONG Processor;
+    ULONG Reserved;
+} NOUMEN_RUNTIME_STATE_REQUEST, *PNOUMEN_RUNTIME_STATE_REQUEST;
+
+typedef struct _NOUMEN_RUNTIME_STATE
+{
+    ULONG Version;
+    ULONG Size;
+    ULONG Backend;
+    ULONG Features;
+    ULONG CpuId;
+    ULONG CpuCount;
+    ULONG PagePoolTotal;
+    ULONG PagePoolUsed;
+    ULONG PagePoolFree;
+    ULONG KernelImagePages;
+    ULONG HideSelfGeneration;
+    ULONG HideSelfPages;
+    ULONG HookGeneration;
+    ULONG HookActive;
+    ULONG VmmTablePages;
+    ULONG VmmMode;
+    UINT64 Reserved[8];
+} NOUMEN_RUNTIME_STATE, *PNOUMEN_RUNTIME_STATE;
 
 typedef struct _NOUMEN_READ_KERNEL_IMAGE
 {

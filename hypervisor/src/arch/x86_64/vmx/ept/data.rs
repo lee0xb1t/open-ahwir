@@ -60,6 +60,11 @@ impl EptData {
         Ok(())
     }
 
+    /// Identifies the EPT coverage layout selected for this vCPU.
+    pub fn pdpt_used(&self) -> u32 {
+        self.pdpt_used as u32
+    }
+
     /// Builds the identity map with 1 GiB pages, typed from the MTRRs.
     ///
     /// Covers `1 << MAXPHYADDR`, rounded up to whole 512 GiB PML4 entries.

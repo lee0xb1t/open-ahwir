@@ -47,6 +47,14 @@ impl NptData {
         Ok(())
     }
 
+    pub fn used(&self) -> u32 {
+        self.used as u32
+    }
+
+    pub fn use_1gb(&self) -> bool {
+        self.use_1gb
+    }
+
     /// Build the identity map: 1 GiB or 2 MiB pages, RWX, user bit set.
     pub fn prepare(&mut self) -> HvResult<()> {
         let bits = (x86::cpuid::cpuid!(0x8000_0008).eax & 0xff).clamp(32, 52);

@@ -124,6 +124,7 @@ pub fn dispatch(
             context.rax = 0;
             Ok(())
         }
+        Hypercall::GetRuntimeState => diag::runtime_state(context, vcpu),
         Hypercall::SetWinOffsets => {
             let cr3 = vmcs::guest::Cr3::read()
                 .map(|cr3| cr3.as_raw())

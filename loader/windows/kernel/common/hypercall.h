@@ -18,6 +18,7 @@
 #define NOUMEN_HYPERCALL_GET_SYSTEM_CR3        0x27ULL
 #define NOUMEN_HYPERCALL_GET_EXTRA_DATA        0x28ULL
 #define NOUMEN_HYPERCALL_SET_EXTRA_DATA        0x29ULL
+#define NOUMEN_HYPERCALL_GET_RUNTIME_STATE     0x2AULL
 
 //
 // SVM-only (NPT) debug methods; ids deliberately distinct from the VMX hook

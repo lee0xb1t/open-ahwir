@@ -4,17 +4,18 @@ use crate::arch::x86_64::{
     resume::EmulationResult,
 };
 
-#[cfg(feature = "vmx-ept")]
 use crate::arch::x86_64::vcpu::Vcpu;
 
 #[cfg(any(feature = "vmx-ept", feature = "buffer-log"))]
 use crate::arch::x86_64::resume::EmulationError;
 
-#[cfg(any(feature = "vmx-ept", feature = "buffer-log"))]
 use crate::arch::x86_64::guest_memory;
 
 #[cfg(feature = "vmx-ept")]
-use crate::arch::x86_64::{memory::PAGE_SIZE, vmx::ept::hide_self};
+use crate::arch::x86_64::memory::PAGE_SIZE;
+
+#[cfg(feature = "vmx-ept")]
+use crate::arch::x86_64::vmx::ept::hide_self;
 
 #[cfg(feature = "buffer-log")]
 use crate::arch::x86_64::{
@@ -75,6 +76,39 @@ pub(super) fn read_self(
 
 pub(super) fn ping(context: &mut GuestContext) -> EmulationResult<()> {
     context.rax = PONG_MAGIC ^ context.rdx;
+    Ok(())
+}
+
+pub(super) fn runtime_state(
+    context: &mut GuestContext,
+    vcpu: &Vcpu,
+) -> EmulationResult<()> {
+    let state = crate::arch::x86_64::runtime_state::RuntimeState::capture(vcpu);
+    let size = core::mem::size_of_val(&state) as u64;
+
+    if context.rdx == 0 || context.r8 < size {
+        context.rax = 1;
+        return Ok(());
+    }
+
+    let cr3 = crate::arch::x86_64::vmx::vmcs::guest::Cr3::read()?.as_raw();
+    let user =
+        (crate::arch::x86_64::vmx::vmcs::guest::CsSelector::read()?.as_raw() & 3) == 3;
+    let write_protect =
+        crate::arch::x86_64::vmx::vmcs::guest::Cr0::read_effective()?.write_protect();
+    let bytes = unsafe {
+        core::slice::from_raw_parts(
+            &state as *const _ as *const u8,
+            core::mem::size_of::<crate::arch::x86_64::runtime_state::RuntimeState>(),
+        )
+    };
+
+    if guest_memory::copy_to_guest(cr3, context.rdx, bytes, user, write_protect).is_err() {
+        context.rax = 2;
+        return Ok(());
+    }
+
+    context.rax = 0;
     Ok(())
 }
 

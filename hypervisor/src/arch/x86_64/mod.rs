@@ -20,11 +20,13 @@ pub mod interrupt_stub;
 #[cfg(any(feature = "vmx-ept", feature = "svm-npt"))]
 pub mod ldisasm;
 pub mod memory;
+pub mod memory_plan;
 pub mod msr;
 #[cfg(feature = "vmx-ept")]
 pub mod mtrr;
 pub mod paging;
 pub mod resume;
+pub mod runtime_state;
 pub mod safe_routine;
 pub mod segment;
 pub mod serial;

@@ -1,0 +1,17 @@
+[package]
+name = "contract-core-tests"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Host-side ABI, validation, and initialization arithmetic tests.
+# The hypervisor crate targets x86_64-unknown-none and cannot use cargo test.
+
+[dependencies]
+spin = "0.12.2"
+x86 = "0.52.0"
+
+[workspace]
+
+[features]
+vmx-ept = []

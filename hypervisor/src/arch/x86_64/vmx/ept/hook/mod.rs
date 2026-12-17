@@ -165,6 +165,14 @@ pub(crate) fn has_page_marker(page_gpa: u64) -> bool {
 
 static GENERATION: AtomicU32 = AtomicU32::new(1);
 
+pub fn active_count() -> u32 {
+    HOOKS.lock().iter().filter(|slot| slot.entry.active).count() as u32
+}
+
+pub fn current_generation() -> u32 {
+    GENERATION.load(Ordering::Acquire)
+}
+
 static APPLIED: [AtomicU32; MAX_CPUS] = [const { AtomicU32::new(0) }; MAX_CPUS];
 
 /// vCPUs that finished `setup`. Only these can hold a stale EPT view, so

@@ -135,6 +135,14 @@ static WAIT_TIMEOUT_MS: AtomicU64 = AtomicU64::new(wait::DEFAULT_TIMEOUT_MS);
 /// Monotonic view generation, bumped by install/remove.
 static GENERATION: AtomicU32 = AtomicU32::new(1);
 
+pub fn active_count() -> u32 {
+    HOOKS.lock().iter().filter(|slot| slot.entry.active).count() as u32
+}
+
+pub fn current_generation() -> u32 {
+    GENERATION.load(Ordering::Acquire)
+}
+
 /// Last generation each vCPU applied to its own NPT.
 static APPLIED: [AtomicU32; MAX_CPUS] = [const { AtomicU32::new(0) }; MAX_CPUS];
 

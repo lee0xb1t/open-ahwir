@@ -99,6 +99,7 @@ fn apply(svm: &mut SvmVcpu) -> Result<u32, HookError> {
         crate::arch::x86_64::svm::tlb::flush_asid(&mut svm.vmcb);
     }
 
+    svm.hide_self_pages = hidden;
     Ok(hidden)
 }
 

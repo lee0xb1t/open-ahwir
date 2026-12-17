@@ -82,6 +82,23 @@ NoumenHypervisorHypercallPing(
     _Out_opt_ PULONG ActualProcessor
     );
 
+// Run HideSelf on a virtualized processor and return the raw reply (hidden
+// page count, or UINT32_MAX for failure).
+NTSTATUS
+NoumenHypervisorHideSelf(
+    _In_ ULONG Processor,
+    _Out_ PUINT64 Reply,
+    _Out_opt_ PULONG ActualProcessor
+    );
+
+// Fetch the hypervisor runtime state snapshot through the 0x2A VMCALL.
+NTSTATUS
+NoumenHypervisorRuntimeState(
+    _In_ ULONG Processor,
+    _Out_ PNOUMEN_RUNTIME_STATE State,
+    _Out_opt_ PULONG ActualProcessor
+    );
+
 //
 // 从 guest 视角读 hypervisor 镜像的 KernelBase（走 guest 页表 + EPT）。
 // HideSelf 之后应读到全 0；root 侧 READ_SELF hypercall 才读真实页。

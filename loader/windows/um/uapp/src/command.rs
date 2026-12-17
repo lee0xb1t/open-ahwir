@@ -89,6 +89,12 @@ pub enum Command {
     SetWinOffsets = 15,
     /// 驱动 EPT hook 自检（detour/hide/跨页状态切换+失效验证）。
     EptTest = 16,
+    /// 在当前虚拟化处理器上执行 HideSelf。
+    #[allow(dead_code)] // ABI mirror; test_runner uses the same command.
+    HideSelf = 17,
+    /// 获取当前 vCPU 的运行时状态快照。
+    #[allow(dead_code)] // ABI mirror; test_runner uses the same command.
+    RuntimeState = 18,
 }
 
 impl Command {
@@ -115,6 +121,8 @@ impl Command {
             Self::HookNtCreateFile => "HookNtCreateFile",
             Self::SetWinOffsets => "SetWinOffsets",
             Self::EptTest => "EptTest",
+            Self::HideSelf => "HideSelf",
+            Self::RuntimeState => "RuntimeState",
         }
     }
 }
@@ -251,6 +259,54 @@ pub const EPT_TEST_ALL: u32 =
     EPT_TEST_DETOUR_1PAGE | EPT_TEST_HIDE_1PAGE | EPT_TEST_DETOUR_CROSS_PAGE;
 pub const EPT_TEST_DEFAULT_ITERATIONS: u32 = 32;
 pub const EPT_TEST_MAX_ITERATIONS: u32 = 10_000;
+
+/// `NoumenCommandHideSelf` request (8 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HideSelfRequest {
+    pub processor: u32,
+    pub reserved: u32,
+}
+
+/// `NoumenCommandHideSelf` response (16 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HideSelfResponse {
+    pub reply: u64,
+    pub processor: u32,
+    pub reserved: u32,
+}
+
+/// `NoumenCommandRuntimeState` request (8 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RuntimeStateRequest {
+    pub processor: u32,
+    pub reserved: u32,
+}
+
+/// `NoumenCommandRuntimeState` response (128 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RuntimeState {
+    pub version: u32,
+    pub size: u32,
+    pub backend: u32,
+    pub features: u32,
+    pub cpu_id: u32,
+    pub cpu_count: u32,
+    pub page_pool_total: u32,
+    pub page_pool_used: u32,
+    pub page_pool_free: u32,
+    pub kernel_image_pages: u32,
+    pub hide_self_generation: u32,
+    pub hide_self_pages: u32,
+    pub hook_generation: u32,
+    pub hook_active: u32,
+    pub vmm_table_pages: u32,
+    pub vmm_mode: u32,
+    pub reserved: [u64; 8],
+}
 
 /// [`Command::SvmHook`] input (32 bytes).
 #[repr(C)]
@@ -655,6 +711,10 @@ const _: () = assert!(std::mem::size_of::<NtCreateFileLog>() == 312);
 const _: () = assert!(std::mem::offset_of!(NtCreateFileLog, object_name) == 48);
 const _: () = assert!(std::mem::offset_of!(NtCreateFileLog, flags) == 304);
 const _: () = assert!(std::mem::size_of::<NtCreateFileResponse>() == 56);
+const _: () = assert!(std::mem::size_of::<HideSelfRequest>() == 8);
+const _: () = assert!(std::mem::size_of::<HideSelfResponse>() == 16);
+const _: () = assert!(std::mem::size_of::<RuntimeStateRequest>() == 8);
+const _: () = assert!(std::mem::size_of::<RuntimeState>() == 128);
 
 /// An open handle to `\\.\Noumen`.
 pub struct Device {
@@ -907,6 +967,36 @@ impl Device {
             Command::EptTest,
             as_bytes(&request),
             std::mem::size_of::<EptTestResponse>(),
+        )?;
+        read_struct(&payload)
+    }
+
+    /// Execute HideSelf on one virtualized processor.
+    #[allow(dead_code)] // Kept for ABI parity with test_runner/deviceio.
+    pub fn hide_self(&self, processor: u32) -> Result<HideSelfResponse, Error> {
+        let request = HideSelfRequest {
+            processor,
+            reserved: 0,
+        };
+        let payload = self.execute(
+            Command::HideSelf,
+            as_bytes(&request),
+            std::mem::size_of::<HideSelfResponse>(),
+        )?;
+        read_struct(&payload)
+    }
+
+    /// Fetch the runtime state snapshot through VMCALL 0x2A.
+    #[allow(dead_code)] // Kept for ABI parity with test_runner/deviceio.
+    pub fn runtime_state(&self, processor: u32) -> Result<RuntimeState, Error> {
+        let request = RuntimeStateRequest {
+            processor,
+            reserved: 0,
+        };
+        let payload = self.execute(
+            Command::RuntimeState,
+            as_bytes(&request),
+            std::mem::size_of::<RuntimeState>(),
         )?;
         read_struct(&payload)
     }
@@ -1213,7 +1303,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<RequestHeader>(), 16);
         assert_eq!(std::mem::size_of::<ResponseHeader>(), 16);
         assert_eq!(std::mem::size_of::<Info>(), 72);
-        assert_eq!(std::mem::size_of::<KernelArgs>(), 112);
+        assert_eq!(std::mem::size_of::<KernelArgs>(), 168);
         assert_eq!(std::mem::offset_of!(KernelArgs, phys_map_base), 0x10);
         assert_eq!(std::mem::offset_of!(KernelArgs, system_cr3), 0x18);
                 assert_eq!(std::mem::size_of::<OsInfo>(), 40);
@@ -1281,6 +1371,12 @@ mod tests {
         assert_eq!(std::mem::size_of::<EptTestRequest>(), 16);
         assert_eq!(std::mem::size_of::<EptTestResponse>(), 64);
         assert_eq!(EPT_TEST_ALL, 0x07);
+        assert_eq!(std::mem::size_of::<HideSelfRequest>(), 8);
+        assert_eq!(std::mem::size_of::<HideSelfResponse>(), 16);
+        assert_eq!(std::mem::size_of::<RuntimeStateRequest>(), 8);
+        assert_eq!(std::mem::size_of::<RuntimeState>(), 128);
+        assert_eq!(Command::HideSelf.as_u32(), 17);
+        assert_eq!(Command::RuntimeState.as_u32(), 18);
     }
 
     #[test]

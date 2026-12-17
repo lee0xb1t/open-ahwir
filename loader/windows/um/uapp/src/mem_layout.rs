@@ -580,6 +580,35 @@ mod tests {
     }
 
     #[test]
+    fn failed_push_does_not_consume_ring_state() {
+        let mut buffer = ring_buffer();
+        let mut ring = Ring::new(&mut buffer).unwrap();
+
+        let first = ring.push_read(1, 0x1000, 8).unwrap();
+        assert!(ring.push_read(1, 0x2000, MAX_OP_BYTES + 1).is_err());
+        assert_eq!(ring.count(), 1);
+
+        let second = ring.push_read(1, 0x3000, 8).unwrap();
+        assert_eq!(second, first + 8);
+        assert_eq!(ring.count(), 2);
+        assert_eq!(ring.entry(1).unwrap().addr, 0x3000);
+    }
+
+    #[test]
+    fn scan_request_handles_range_boundaries() {
+        let pattern = Pattern::parse("4D 5A").unwrap();
+
+        assert!(MemScanRequest::phys(u64::MAX - 1, u64::MAX, &pattern).is_ok());
+        assert!(MemScanRequest::phys(0, u64::MAX, &pattern).is_ok());
+        assert!(MemScanRequest::phys(u64::MAX, u64::MAX, &pattern).is_err());
+
+        let request = MemScanRequest::phys(0, u64::MAX, &pattern).unwrap();
+        assert_eq!(request.cursor, 0);
+        assert_eq!(request.end, u64::MAX);
+        assert_eq!(request.pattern_len, 2);
+    }
+
+    #[test]
     fn reports_first_failure() {
         let mut buffer = ring_buffer();
 

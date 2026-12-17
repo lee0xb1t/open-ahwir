@@ -101,6 +101,7 @@ fn apply(vmx: &mut VmxVcpu, cpu_id: u32) -> Result<u32, HookError> {
     }
 
     vmx.ept.end_batch().map_err(map_ept_error)?;
+    vmx.hide_self_pages = hidden;
 
     Ok(hidden)
 }

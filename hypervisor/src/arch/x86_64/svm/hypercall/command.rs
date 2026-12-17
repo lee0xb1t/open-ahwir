@@ -2,7 +2,6 @@ use crate::arch::x86_64::{
     guest_context::GuestContext, hypercall::Hypercall, vcpu::Vcpu,
 };
 
-#[cfg(any(feature = "svm-npt", feature = "buffer-log"))]
 use super::diag;
 #[cfg(feature = "svm-npt")]
 use super::{hook, mem, wait};
@@ -74,6 +73,7 @@ pub(super) fn dispatch(vcpu: &mut Vcpu, ctx: &mut GuestContext, command: Hyperca
                 ctx.r8,
             );
         }
+        Hypercall::GetRuntimeState => diag::runtime_state(svm, ctx),
         #[cfg(feature = "buffer-log")]
         Hypercall::LoggerInfo => diag::logger_info(ctx),
         #[cfg(feature = "buffer-log")]

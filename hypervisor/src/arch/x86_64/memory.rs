@@ -6,6 +6,7 @@ use core::ops::{Deref, DerefMut};
 use core::ptr;
 
 use crate::arch::x86_64::addr::{PhysAddr, VirtAddr};
+use crate::arch::x86_64::memory_plan::{allocation_end, pages_for};
 use crate::arch::x86_64::sync;
 use crate::error::{HvError, HvResult};
 use crate::klog_verbose;
@@ -69,16 +70,6 @@ const _: () = assert!(align_of::<PageFrame>() == PAGE_SIZE);
 unsafe extern "C" {
     static mut noumen_pool: [PageFrame; POOL_PAGES];
     static noumen_pfns: [u64; POOL_PAGES];
-}
-
-const fn pages_for<T>() -> usize {
-    let size = size_of::<T>();
-
-    if size == 0 {
-        1
-    } else {
-        (size - 1) / PAGE_SIZE + 1
-    }
 }
 
 pub struct Page<T> {
@@ -169,6 +160,10 @@ impl BumpAllocator {
         self.initialized = true;
     }
 
+    pub fn used_pages(&self) -> usize {
+        self.next
+    }
+
     pub fn alloc<T>(&mut self) -> HvResult<Page<T>> {
         self.alloc_pages::<T>(pages_for::<T>())
     }
@@ -184,14 +179,8 @@ impl BumpAllocator {
             return Err(HvError::InvalidPrameters);
         }
 
-        let end = self
-            .next
-            .checked_add(count)
+        let end = allocation_end(self.next, count, POOL_PAGES)
             .ok_or(HvError::NotEnoughMemory)?;
-
-        if end > POOL_PAGES {
-            return Err(HvError::NotEnoughMemory);
-        }
 
         let slot = unsafe {
             core::ptr::addr_of_mut!(noumen_pool)
@@ -204,6 +193,24 @@ impl BumpAllocator {
         page.zero();
 
         Ok(page)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PoolStats {
+    pub total_pages: u32,
+    pub used_pages: u32,
+    pub free_pages: u32,
+}
+
+pub fn pool_stats() -> PoolStats {
+    let allocator = GLOBAL_PAGE_POOL.lock();
+    let used = allocator.used_pages();
+
+    PoolStats {
+        total_pages: POOL_PAGES as u32,
+        used_pages: used as u32,
+        free_pages: POOL_PAGES.saturating_sub(used) as u32,
     }
 }
 

@@ -11,7 +11,7 @@
 
 产物统一落到 `target/<flavor>/`：
 
-    target/deviceio/   noumen, noumen_loader.sys, uapp.exe
+    target/deviceio/   noumen, noumen_loader.sys, uapp.exe, test_runner.exe
     target/kdmapper/   noumen, noumen_kdmapper.sys, nsvr.exe, mcp-server.exe, test_mcp_server.exe
 
 单独构建某一版用 `build_deviceio.py` / `build_kdmapper.py`（见同目录脚本），
@@ -38,6 +38,7 @@ LOADER_WINDOWS = REPO_ROOT / "loader" / "windows"
 KERNEL_COMMON_DIR = LOADER_WINDOWS / "kernel" / "common"
 PROBE_DIR = REPO_ROOT / "tools" / "rdtsc_probe"
 MCP_SERVER_DIR = LOADER_WINDOWS / "um" / "mcp-server"
+TEST_RUNNER_DIR = LOADER_WINDOWS / "um" / "test_runner"
 TEST_MCP_DIR = REPO_ROOT / "tools" / "test_mcp_server"
 
 DEFAULT_FEATURES = ["panic-detail", "buffer-log", "vmx-ept", "svm-npt", "mem"]
@@ -207,7 +208,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--skip-uapp",
         action="store_true",
-        help="do not rebuild user-mode apps (uapp/nsvr and mcp-server)",
+        help="do not rebuild user-mode apps (uapp/nsvr, test_runner, and mcp-server)",
     )
     parser.add_argument(
         "--with-probe",
@@ -644,6 +645,41 @@ def build_uapp(
     return executable
 
 
+def test_runner_artifact(*, configuration: str) -> Path:
+    return (
+        TEST_RUNNER_DIR
+        / "target"
+        / "x86_64-pc-windows-msvc"
+        / profile_of(configuration)
+        / "test_runner.exe"
+    )
+
+
+def build_test_runner(cargo: str, *, configuration: str) -> Path:
+    """Build the headless runtime test runner (deviceio flavor only)."""
+    show_step(f"test_runner ({configuration})")
+
+    command = [cargo, "build"]
+    if configuration == "Release":
+        command.append("--release")
+
+    env = os.environ.copy()
+    env.pop("CARGO_TARGET_DIR", None)
+
+    run_command(
+        command,
+        cwd=TEST_RUNNER_DIR,
+        env=env,
+        description="cargo build for test_runner",
+    )
+
+    executable = test_runner_artifact(configuration=configuration)
+    if not executable.is_file():
+        raise BuildError(f"test_runner.exe was not produced at {executable}.")
+
+    return executable
+
+
 def mcp_server_artifact(*, configuration: str) -> Path:
     return (
         MCP_SERVER_DIR
@@ -892,6 +928,21 @@ def main(argv: list[str]) -> int:
             cargo = get_cargo_path()
         probe = build_probe(cargo)
 
+    # 2.5) deviceio 版的无界面运行时测试 Runner，所有 deviceio 产物共用一份。
+    runner: Path | None = None
+    if "deviceio" in selected:
+        if args.skip_uapp:
+            show_step(f"test_runner ({configuration}, build skipped)")
+            candidate = test_runner_artifact(configuration=configuration)
+            if candidate.is_file():
+                runner = candidate
+            else:
+                print(f"WARNING: build skipped and {candidate} does not exist")
+        else:
+            if cargo is None:
+                cargo = get_cargo_path()
+            runner = build_test_runner(cargo, configuration=configuration)
+
     # 3) 每个 flavor：驱动 + uapp，然后暂存。
     result = 0
     for flavor_name in selected:
@@ -960,6 +1011,8 @@ def main(argv: list[str]) -> int:
             extras.append(("mcp-server.exe", mcp))
         if test_tool is not None:
             extras.append(("test_mcp_server.exe", test_tool))
+        if flavor.name == "deviceio" and runner is not None:
+            extras.append(("test_runner.exe", runner))
 
         result |= stage(
             flavor,

@@ -1,12 +1,36 @@
 use crate::arch::x86_64::{guest_context::GuestContext, hypercall::PONG_MAGIC};
-#[cfg(any(feature = "svm-npt", feature = "buffer-log"))]
 use crate::arch::x86_64::svm::state::SvmVcpu;
 
-#[cfg(any(feature = "buffer-log", feature = "svm-npt"))]
 use crate::arch::x86_64::guest_memory;
 
 pub(super) fn ping(ctx: &mut GuestContext) {
     ctx.rax = PONG_MAGIC ^ ctx.rdx;
+}
+
+pub(super) fn runtime_state(svm: &SvmVcpu, ctx: &mut GuestContext) {
+    let state = crate::arch::x86_64::runtime_state::RuntimeState::capture_svm(svm);
+    let size = core::mem::size_of_val(&state) as u64;
+
+    if ctx.rdx == 0 || ctx.r8 < size {
+        ctx.rax = 1;
+        return;
+    }
+
+    let cr3 = svm.vmcb.save.cr3;
+    let user = svm.vmcb.save.cs.selector & 3 == 3;
+    let write_protect = svm.vmcb.save.cr0 & (1 << 16) != 0;
+    let bytes = unsafe {
+        core::slice::from_raw_parts(
+            &state as *const _ as *const u8,
+            core::mem::size_of::<crate::arch::x86_64::runtime_state::RuntimeState>(),
+        )
+    };
+
+    ctx.rax = if guest_memory::copy_to_guest(cr3, ctx.rdx, bytes, user, write_protect).is_ok() {
+        0
+    } else {
+        2
+    };
 }
 
 #[cfg(feature = "svm-npt")]
@@ -85,7 +109,7 @@ fn flush(svm: &SvmVcpu, destination: u64, capacity: u64) -> u64 {
 }
 
 #[cfg(feature = "svm-npt")]
-fn write_guest_buffer(svm: &SvmVcpu, address: u64, source: &[u8]) -> bool {
+pub(super) fn write_guest_buffer(svm: &SvmVcpu, address: u64, source: &[u8]) -> bool {
     let cr3 = svm.vmcb.save.cr3;
     let user = svm.vmcb.save.cs.selector & 3 == 3;
     let write_protect = svm.vmcb.save.cr0 & (1 << 16) != 0;

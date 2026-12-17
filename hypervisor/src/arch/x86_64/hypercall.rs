@@ -38,6 +38,7 @@
 //! | 0x27 | `GET_SYSTEM_CR3` | 取当前 system CR3 | - | - | - | CR3 |
 //! | 0x28 | `GET_EXTRA_DATA` | 取 8 字节额外数据 | - | - | - | value |
 //! | 0x29 | `SET_EXTRA_DATA` | 设置 8 字节额外数据 | value | - | - | `0` |
+//! | 0x2A | `GET_RUNTIME_STATE` | 获取运行时状态快照 | 缓冲区 | 大小 | - | `0`/错误码 |
 //! | 0x100 | `HOOK_HIT` | 内部：detour stub 上报命中 | hook id | 参数 | - | `0` |
 //! | 0x203 | `SET_WIN_OFFSETS` | 运行时覆盖 Windows 内核结构偏移表 | 结构 VA | 字节数（>=56） | - | `0` 或错误码 |
 //!
@@ -124,6 +125,8 @@ pub enum Hypercall {
     GetExtraData = 0x28,
     /// 写入 8 字节额外数据。
     SetExtraData = 0x29,
+    /// 获取当前 vCPU 的运行时状态快照。
+    GetRuntimeState = 0x2a,
     /// SVM：带显式 method 安装 hook。
     SvmHookInstall = 0x30,
     /// SVM：按 VA 移除 hook。
@@ -190,6 +193,7 @@ impl Hypercall {
             0x27 => Self::GetSystemCr3,
             0x28 => Self::GetExtraData,
             0x29 => Self::SetExtraData,
+            0x2a => Self::GetRuntimeState,
             0x30 => Self::SvmHookInstall,
             0x31 => Self::SvmHookRemove,
             0x32 => Self::SvmTfStep,

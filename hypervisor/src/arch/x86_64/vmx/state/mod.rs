@@ -197,6 +197,8 @@ pub struct VmxVcpu {
     /// 本核 EPT 已经应用到的 HideSelf generation。
     #[cfg(feature = "vmx-ept")]
     pub hide_self_generation: u32,
+    #[cfg(feature = "vmx-ept")]
+    pub hide_self_pages: u32,
     /// 本核已经应用到的全局 exit-sync generation。
     #[cfg(feature = "vmx-ept")]
     pub exit_sync_generation: u32,
@@ -230,6 +232,8 @@ impl VmxVcpu {
             ept_generation: 0,
             #[cfg(feature = "vmx-ept")]
             hide_self_generation: 0,
+            #[cfg(feature = "vmx-ept")]
+            hide_self_pages: 0,
             #[cfg(feature = "vmx-ept")]
             exit_sync_generation: 0,
             #[cfg(feature = "vmx-ept")]

@@ -706,6 +706,79 @@ NoumenHypervisorHypercallPing(
     return STATUS_SUCCESS;
 }
 
+NTSTATUS
+NoumenHypervisorHideSelf(
+    _In_ ULONG Processor,
+    _Out_ PUINT64 Reply,
+    _Out_opt_ PULONG ActualProcessor
+    )
+{
+    KAFFINITY previousAffinity;
+    NTSTATUS status;
+    ULONG cpu;
+    UINT64 reply;
+
+    if (Reply == NULL) {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    status = NoumenHypervisorBeginHypercall(Processor, &previousAffinity, &cpu);
+    if (!NT_SUCCESS(status)) {
+        return status;
+    }
+
+    reply = NoumenHypercallHideSelf(g_NoumenHypervisor.HypercallKey);
+    NoumenHypervisorEndHypercall(previousAffinity);
+
+    *Reply = reply;
+    if (ActualProcessor != NULL) {
+        *ActualProcessor = cpu;
+    }
+
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NoumenHypervisorRuntimeState(
+    _In_ ULONG Processor,
+    _Out_ PNOUMEN_RUNTIME_STATE State,
+    _Out_opt_ PULONG ActualProcessor
+    )
+{
+    KAFFINITY previousAffinity;
+    NTSTATUS status;
+    ULONG cpu;
+    UINT64 reply;
+
+    if (State == NULL) {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    RtlZeroMemory(State, sizeof(*State));
+    status = NoumenHypervisorBeginHypercall(Processor, &previousAffinity, &cpu);
+    if (!NT_SUCCESS(status)) {
+        return status;
+    }
+
+    reply = noumen_vmcall3(
+        g_NoumenHypervisor.HypercallKey,
+        NOUMEN_HYPERCALL_GET_RUNTIME_STATE,
+        (UINT64)(ULONG_PTR)State,
+        sizeof(*State),
+        0);
+    NoumenHypervisorEndHypercall(previousAffinity);
+
+    if (ActualProcessor != NULL) {
+        *ActualProcessor = cpu;
+    }
+
+    if (reply != 0) {
+        return STATUS_UNSUCCESSFUL;
+    }
+
+    return STATUS_SUCCESS;
+}
+
 
 //
 // OS 引导信息（ntoskrnl 基址 / System EPROCESS）。

@@ -99,6 +99,8 @@ pub struct SvmVcpu {
     pub hide_zero: Page<[u8; PAGE_SIZE]>,
     #[cfg(feature = "svm-npt")]
     pub hide_self_generation: u32,
+    #[cfg(feature = "svm-npt")]
+    pub hide_self_pages: u32,
     /// Page currently served from its real frame because of a Hide hook.
     #[cfg(feature = "svm-npt")]
     pub hide_exec: Option<u64>,
@@ -131,6 +133,8 @@ impl SvmVcpu {
             hide_zero: Page::empty(),
             #[cfg(feature = "svm-npt")]
             hide_self_generation: 0,
+            #[cfg(feature = "svm-npt")]
+            hide_self_pages: 0,
             #[cfg(feature = "svm-npt")]
             hide_exec: None,
             #[cfg(feature = "svm-npt")]
