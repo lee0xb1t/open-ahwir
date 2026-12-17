@@ -9,8 +9,11 @@ existing `\\.\Noumen` device commands; it does not load or unload the driver.
 # Show available cases
 .\test_runner.exe --list
 
-# Run the default suite (all cases selected)
-.\test_runner.exe --report test_runner_report.json
+# Interactive terminal menu (default when no test is selected)
+.\test_runner.exe
+
+# Non-interactive: run all cases
+.\test_runner.exe --all --report test_runner_report.json
 
 # Run selected cases, single-core mode
 .\test_runner.exe --single-core --tests r01,r03,r05 --iterations 32
@@ -25,6 +28,10 @@ existing `\\.\Noumen` device commands; it does not load or unload the driver.
 Options:
 
 - `--list` — list case IDs and priorities.
+- Without `--all`, `--test` or `--tests`, the runner opens a terminal menu.
+  Enter `1`–`5` for one case, comma-separated numbers/IDs for several, `a`
+  for all, or `q` to quit.
+- `--all` — run all cases without a menu (for automation).
 - `--test <id>` / `--tests <ids>` — select cases; IDs are `r01`–`r05`.
 - `--single-core` — start the hypervisor in single-core mode.
 - `--attach` — require an already running hypervisor; do not start or stop it.

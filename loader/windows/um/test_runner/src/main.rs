@@ -12,6 +12,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
+use std::io::{self, Write};
 
 use device::{Device, Info, RuntimeState, PONG_MAGIC, PROCESSOR_ANY};
 use report::{Report, Status, TestRecord};
@@ -33,6 +34,7 @@ const READ_CHUNK: u32 = 256 * 1024;
 struct Options {
     tests: Vec<&'static str>,
     list: bool,
+    interactive: bool,
     single_core: bool,
     attach: bool,
     driver_path: String,
@@ -49,8 +51,9 @@ struct Options {
 impl Options {
     fn parse() -> Result<Self, String> {
         let mut options = Self {
-            tests: TESTS.iter().map(|entry| entry.0).collect(),
+            tests: Vec::new(),
             list: false,
+            interactive: false,
             single_core: false,
             attach: false,
             driver_path: driver::default_driver_path().to_string_lossy().into_owned(),
@@ -73,6 +76,10 @@ impl Options {
                     std::process::exit(0);
                 }
                 "--list" => options.list = true,
+                "--interactive" => options.interactive = true,
+                "--all" => {
+                    selected.extend(TESTS.iter().map(|entry| entry.0));
+                }
                 "--single-core" => options.single_core = true,
                 "--attach" => options.attach = true,
                 "--driver" => {
@@ -123,6 +130,9 @@ impl Options {
 
         if !selected.is_empty() {
             options.tests = selected;
+            options.interactive = false;
+        } else if !options.list {
+            options.interactive = true;
         }
         if options.iterations == 0 {
             options.iterations = DEFAULT_ITERATIONS;
@@ -164,11 +174,15 @@ fn print_help() {
     println!("test_runner for ahwir");
     println!();
     println!("Usage: test_runner.exe [options]");
+    println!("       test_runner.exe              (interactive terminal menu)");
+    println!("       test_runner.exe --all         (batch: run every case)");
     println!();
     println!("Options:");
     println!("  --list                 list test ids and exit");
+    println!("  --all                  run all tests without the interactive menu");
     println!("  --test <id>            run one test; may repeat or use commas");
     println!("  --tests <ids>          comma-separated test ids");
+    println!("  --interactive          force the terminal menu");
     println!("  --single-core          start the hypervisor in single-core mode");
     println!("  --attach               do not start/stop; require an already running hypervisor");
     println!("  --driver <path>        driver .sys path (default: adjacent noumen_loader.sys)");
@@ -287,6 +301,16 @@ fn main() {
         return;
     }
 
+    if options.interactive {
+        let status = run_interactive(options);
+        std::process::exit(status_exit(status));
+    }
+
+    let status = run_session(options);
+    std::process::exit(status_exit(status));
+}
+
+fn run_session(options: Options) -> Status {
     let report = Arc::new(Mutex::new(Report::new(
         unix_ms(),
         options.image.clone(),
@@ -307,7 +331,7 @@ fn main() {
             let _ = handle.join();
             write_report(&report, &options.report_path);
             print_summary(&report, &options.report_path);
-            std::process::exit(status_exit(status));
+            status
         }
         Err(RecvTimeoutError::Timeout) => {
             {
@@ -331,7 +355,7 @@ fn main() {
             for test in &report.tests {
                 eprintln!("  {}: {}", test.id, test.status.as_str());
             }
-            std::process::exit(2);
+            Status::Timeout
         }
         Err(RecvTimeoutError::Disconnected) => {
             {
@@ -341,9 +365,112 @@ fn main() {
             }
             write_report(&report, &options.report_path);
             eprintln!("INFRA_ERROR: test worker terminated unexpectedly");
-            std::process::exit(4);
+            Status::InfraError
         }
     }
+}
+
+enum MenuChoice {
+    Run(Vec<&'static str>),
+    Quit,
+    Empty,
+}
+
+fn run_interactive(base: Options) -> Status {
+    println!("ahwir test_runner");
+    println!("driver: {}", base.driver_path);
+    println!("image : {}", base.image);
+    println!("report: {}", base.report_path.display());
+    println!();
+
+    loop {
+        print_menu();
+        print!("选择: ");
+        let _ = io::stdout().flush();
+
+        let mut line = String::new();
+        if io::stdin().read_line(&mut line).unwrap_or(0) == 0 {
+            println!();
+            return Status::Pass;
+        }
+
+        match parse_menu_choice(&line) {
+            Ok(MenuChoice::Quit) => return Status::Pass,
+            Ok(MenuChoice::Empty) => continue,
+            Ok(MenuChoice::Run(ids)) => {
+                let mut run_options = base.clone();
+                run_options.tests = ids;
+                run_options.interactive = false;
+                let status = run_session(run_options);
+                if status == Status::Timeout {
+                    return status;
+                }
+                println!("\nresult: {}\n", status.as_str());
+            }
+            Err(message) => {
+                println!("无效选择: {message}\n");
+            }
+        }
+    }
+}
+
+fn print_menu() {
+    println!("用例:");
+    for (index, (id, priority, name)) in TESTS.iter().enumerate() {
+        println!("  {} ) {} [{}] {}", index + 1, id, priority, name);
+    }
+    println!("  a ) 运行全部");
+    println!("  q ) 退出");
+    println!("也可以输入多个编号（如 1,3）或测试 ID（如 r05）。");
+}
+
+fn parse_menu_choice(input: &str) -> Result<MenuChoice, String> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Ok(MenuChoice::Empty);
+    }
+
+    let lower = trimmed.to_ascii_lowercase();
+    if matches!(lower.as_str(), "q" | "quit" | "exit" | "0") {
+        return Ok(MenuChoice::Quit);
+    }
+    if matches!(lower.as_str(), "a" | "all" | "*") {
+        return Ok(MenuChoice::Run(
+            TESTS.iter().map(|entry| entry.0).collect(),
+        ));
+    }
+
+    let mut ids = Vec::new();
+    for token in lower.split(|character: char| {
+        character == ',' || character == ';' || character.is_whitespace()
+    }) {
+        if token.is_empty() {
+            continue;
+        }
+
+        let id = if let Ok(index) = token.parse::<usize>() {
+            if index == 0 || index > TESTS.len() {
+                return Err(format!("编号 {index} 超出范围 1..={}", TESTS.len()));
+            }
+            TESTS[index - 1].0
+        } else {
+            TESTS
+                .iter()
+                .find(|entry| entry.0 == token)
+                .map(|entry| entry.0)
+                .ok_or_else(|| format!("未知测试: {token}"))?
+        };
+
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+
+    if ids.is_empty() {
+        return Ok(MenuChoice::Empty);
+    }
+
+    Ok(MenuChoice::Run(ids))
 }
 
 fn print_summary(report: &Arc<Mutex<Report>>, path: &PathBuf) {
