@@ -137,4 +137,43 @@ vmcall4_done:
     pop     rbx
     ret
 noumen_vmcall4 endp
+
+;
+; 完整结果捕获：void(Key, Function, Arg0, Arg1, Result*)
+; 返回后的 RDX/R8/R9 是 hypervisor 的附加输出，普通 C 返回值会丢掉它们。
+;
+noumen_vmcall_result proc
+    push    rsi
+    push    rdi
+    mov     rsi, rcx
+    mov     rdi, rdx
+
+    call    noumen_detect_vendor
+
+    mov     rax, rsi
+    mov     rcx, rdi
+    mov     rdx, r8
+    mov     r8, r9
+
+    cmp     byte ptr [noumen_vendor_state], 2
+    je      vmcall_result_amd
+
+    vmcall
+    jmp     vmcall_result_done
+
+vmcall_result_amd:
+    db      0Fh, 01h, 0D9h
+
+vmcall_result_done:
+    ; 原始第 5 个参数 Result* 在 [rsp+28h]；两次 push 后位于 [rsp+38h]。
+    mov     r11, [rsp+38h]
+    mov     [r11], rax
+    mov     [r11+8], rdx
+    mov     [r11+16], r8
+    mov     [r11+24], r9
+
+    pop     rdi
+    pop     rsi
+    ret
+noumen_vmcall_result endp
 end

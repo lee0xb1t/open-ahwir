@@ -23,6 +23,7 @@ const TESTS: &[(&str, &str, &str)] = &[
     ("r03", "P0", "Repeated VM exits and ABI consistency"),
     ("r04", "P1", "Per-processor hypercall ping (sequential)"),
     ("r05", "P0", "HideSelf split, allocator headroom, and guest image reads"),
+    ("r06", "P0", "VMCALL ABI and side-effect sweep (logs/extra/CR3/read-self/mem)"),
 ];
 
 const DEFAULT_REPORT: &str = "test_runner_report.json";
@@ -661,6 +662,7 @@ fn run_worker(options: Options, report: Arc<Mutex<Report>>) -> Status {
             "r03" => run_r03(&device, &info, &options, &report),
             "r04" => run_r04(&device, &info, &options, &report),
             "r05" => run_r05(&device, &info, &options, &report),
+            "r06" => run_r06(&device, &info, &report),
             other => {
                 update_test(
                     &report,
@@ -1324,6 +1326,68 @@ fn run_r05(
         ),
         start.elapsed(),
     );
+}
+
+fn run_r06(
+    device: &Device,
+    info: &Info,
+    report: &Arc<Mutex<Report>>,
+) {
+    let start = Instant::now();
+    start_test(report, "r06");
+
+    if info.start_processor >= 64 {
+        update_test(
+            report,
+            "r06",
+            Status::Fail,
+            format!("invalid start processor {}", info.start_processor),
+            String::new(),
+            start.elapsed(),
+        );
+        return;
+    }
+
+    match device.vmcall_test(device::VMCALL_TEST_ALL, info.start_processor) {
+        Ok(response) => {
+            let valid = response.version == device::VMCALL_TEST_VERSION
+                && response.tests == device::VMCALL_TEST_ALL
+                && response.passed == device::VMCALL_TEST_ALL
+                && response.failed == 0
+                && response.failures == 0
+                && response.checks > 0
+                && response.status >= 0;
+
+            update_test(
+                report,
+                "r06",
+                if valid { Status::Pass } else { Status::Fail },
+                format!(
+                    "passed=0x{:x} failed=0x{:x} failures={} checks={} backend={}",
+                    response.passed,
+                    response.failed,
+                    response.failures,
+                    response.checks,
+                    response.backend
+                ),
+                format!(
+                    "status=0x{:08x} last_reply=0x{:x} last_value=0x{:x}",
+                    response.status, response.last_reply, response.last_value
+                ),
+                start.elapsed(),
+            );
+        }
+        Err(error) => {
+            update_test(
+                report,
+                "r06",
+                Status::Fail,
+                format!("VmcallTest command failed: {error}"),
+                String::new(),
+                start.elapsed(),
+            );
+        }
+    }
 }
 
 fn describe_state(state: &RuntimeState) -> String {

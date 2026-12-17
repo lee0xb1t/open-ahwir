@@ -16,6 +16,33 @@ static const UCHAR g_NoumenEptTestCode[] = {
     0xC3
 };
 
+//
+// 真实编译出来的驱动函数，放在独立的可执行节里，Hide hook 隐藏这一页时
+// 仍必须能正常执行。和上面的合成测试页不同，这里覆盖编译器生成的函数序言
+// 与返回值路径。
+//
+#pragma code_seg(".noumen_ept_real")
+#pragma optimize("", off)
+__declspec(noinline)
+static UINT64
+NoumenEptTestRealAdd(
+    _In_ UINT64 Value
+    )
+{
+    return Value + 11;
+}
+
+__declspec(noinline)
+static UINT64
+NoumenEptTestRealXor(
+    _In_ UINT64 Value
+    )
+{
+    return Value ^ 0x5A5A5A5A5A5A5A5AULL;
+}
+#pragma optimize("", on)
+#pragma code_seg()
+
 #define NOUMEN_EPT_TEST_POOL_TAG 'tSeT'
 #define NOUMEN_EPT_TEST_PAGE_SIZE 0x1000UL
 #define NOUMEN_EPT_TEST_TARGET_OFFSET 0x100UL
@@ -549,6 +576,238 @@ NoumenEptTestRunDetourCrossPage(
     return ok;
 }
 
+//
+// 直接走 HOOK_INSTALL / HOOK_REMOVE_PAGE / HOOK_RETIRED，而不经过驱动
+// hook 记录表，验证这三个 hypercall 本身的副作用：
+//   Hide 安装后数据读为 0，按物理页移除后恢复，所有核 retire 后返回 1。
+//
+static
+BOOLEAN
+NoumenEptTestRunRawHook(
+    _Inout_ PNOUMEN_EPT_TEST_RESPONSE Response,
+    _In_ PUCHAR Page,
+    _In_ ULONG Processor
+    )
+{
+    PUCHAR target = Page + 0x200;
+    UINT64 targetVa = (UINT64)(ULONG_PTR)target;
+    UINT64 pagePhysical =
+        MmGetPhysicalAddress((PVOID)((ULONG_PTR)target & ~(ULONG_PTR)0xFFF)).QuadPart;
+    NOUMEN_HOOK_RESULT result;
+    NOUMEN_RUNTIME_STATE state;
+    KAFFINITY previous;
+    ULONG selected;
+    UINT64 reply;
+    NTSTATUS status;
+    BOOLEAN installed = FALSE;
+    BOOLEAN ok = TRUE;
+
+    RtlZeroMemory(&result, sizeof(result));
+    RtlZeroMemory(&state, sizeof(state));
+    reply = 0;
+
+    status = NoumenHypervisorBeginHypercall(Processor, &previous, &selected);
+    if (!NT_SUCCESS(status)) {
+        NoumenEptTestRecordFailure(Response, STATUS_UNSUCCESSFUL, 0);
+        return FALSE;
+    }
+
+    reply = NoumenHypercallHookInstall(
+        g_NoumenHypervisor.HypercallKey,
+        targetVa,
+        NOUMEN_HOOK_KIND_HIDE,
+        0,
+        0);
+    NoumenHypervisorEndHypercall(previous);
+
+    ok = NoumenEptTestCheck(
+        Response,
+        reply == 0,
+        STATUS_UNSUCCESSFUL,
+        reply) && ok;
+    installed = (reply == 0);
+
+    _NoumenHookApplyOnAllProcessors();
+
+    if (installed) {
+        ok = NoumenEptTestCheck(
+            Response,
+            *target == 0,
+            STATUS_UNSUCCESSFUL,
+            0) && ok;
+    }
+
+    status = NoumenHypervisorRuntimeState(
+        NOUMEN_HYPERCALL_PROCESSOR_ANY,
+        &state,
+        NULL);
+    if (NT_SUCCESS(status)) {
+        ok = NoumenEptTestCheck(
+            Response,
+            state.HookActive >= (installed ? 1U : 0U),
+            STATUS_UNSUCCESSFUL,
+            state.HookActive) && ok;
+    } else {
+        NoumenEptTestRecordFailure(Response, STATUS_UNSUCCESSFUL, reply);
+        ok = FALSE;
+    }
+
+    if (installed) {
+        status = NoumenHypervisorBeginHypercall(Processor, &previous, &selected);
+        if (!NT_SUCCESS(status)) {
+            NoumenEptTestRecordFailure(Response, STATUS_UNSUCCESSFUL, 0);
+            ok = FALSE;
+        } else {
+            reply = NoumenHypercallHookRemovePage(
+                g_NoumenHypervisor.HypercallKey,
+                pagePhysical);
+            NoumenHypervisorEndHypercall(previous);
+
+            ok = NoumenEptTestCheck(
+                Response,
+                reply == 0,
+                STATUS_UNSUCCESSFUL,
+                reply) && ok;
+
+            _NoumenHookApplyOnAllProcessors();
+
+            ok = NoumenEptTestCheck(
+                Response,
+                *target == 0x90,
+                STATUS_UNSUCCESSFUL,
+                0) && ok;
+        }
+    }
+
+    status = NoumenHypervisorBeginHypercall(Processor, &previous, &selected);
+    if (!NT_SUCCESS(status)) {
+        NoumenEptTestRecordFailure(Response, STATUS_UNSUCCESSFUL, 0);
+        ok = FALSE;
+    } else {
+        reply = NoumenHypercallHookRetired(g_NoumenHypervisor.HypercallKey);
+        NoumenHypervisorEndHypercall(previous);
+
+        ok = NoumenEptTestCheck(
+            Response,
+            reply == 1,
+            STATUS_UNSUCCESSFUL,
+            reply) && ok;
+    }
+
+    return ok;
+}
+
+static
+BOOLEAN
+NoumenEptTestRunRealFunctions(
+    _Inout_ PNOUMEN_EPT_TEST_RESPONSE Response,
+    _In_reads_(ProcessorCount) const ULONG *Processors,
+    _In_ ULONG ProcessorCount,
+    _In_ ULONG Iterations
+    )
+{
+    NOUMEN_EPT_TEST_FUNCTION add = (NOUMEN_EPT_TEST_FUNCTION)(VOID *)NoumenEptTestRealAdd;
+    NOUMEN_EPT_TEST_FUNCTION xorValue =
+        (NOUMEN_EPT_TEST_FUNCTION)(VOID *)NoumenEptTestRealXor;
+    NOUMEN_HOOK_RESULT result;
+    UCHAR saved[16];
+    UINT64 target = (UINT64)(ULONG_PTR)NoumenEptTestRealAdd;
+    ULONG index;
+    ULONG iteration;
+    NTSTATUS status;
+    BOOLEAN installed = FALSE;
+    BOOLEAN ok = TRUE;
+
+    RtlCopyMemory(saved, (const VOID *)(ULONG_PTR)target, sizeof(saved));
+
+    ok = NoumenEptTestCheck(
+        Response,
+        add(0x1234) == 0x1234 + 11 &&
+            xorValue(0x1234) == (0x1234 ^ 0x5A5A5A5A5A5A5A5AULL),
+        STATUS_UNSUCCESSFUL,
+        0) && ok;
+
+    RtlZeroMemory(&result, sizeof(result));
+    status = NoumenHookInstallHide(
+        target,
+        0,
+        NOUMEN_HYPERCALL_PROCESSOR_ANY,
+        &result);
+    if (!NoumenEptTestCheck(
+            Response,
+            NT_SUCCESS(status) && result.Reply == 0,
+            NT_SUCCESS(status) ? STATUS_UNSUCCESSFUL : status,
+            result.Reply)) {
+        return FALSE;
+    }
+    installed = TRUE;
+    _NoumenHookApplyOnAllProcessors();
+
+    ok = NoumenEptTestCheck(
+        Response,
+        *(volatile UCHAR *)(ULONG_PTR)target == 0,
+        STATUS_UNSUCCESSFUL,
+        0) && ok;
+
+    for (index = 0; index < ProcessorCount; index++) {
+        KAFFINITY previous;
+        BOOLEAN pinned = NoumenEptTestPinProcessor(Processors[index], &previous);
+
+        if (!pinned) {
+            ok = FALSE;
+            NoumenEptTestRecordFailure(Response, STATUS_UNSUCCESSFUL, 0);
+            continue;
+        }
+
+        for (iteration = 0; iteration < Iterations; iteration++) {
+            volatile UINT64 input = 0x2000 + iteration;
+            UINT64 expectedAdd = input + 11;
+            UINT64 expectedXor = input ^ 0x5A5A5A5A5A5A5A5AULL;
+
+            if (add(input) != expectedAdd || xorValue(input) != expectedXor) {
+                ok = FALSE;
+                NoumenEptTestRecordFailure(Response, STATUS_UNSUCCESSFUL, 0);
+            }
+        }
+
+        KeRevertToUserAffinityThreadEx(previous);
+    }
+
+    if (installed) {
+        RtlZeroMemory(&result, sizeof(result));
+        status = NoumenHookRemove(
+            target,
+            0,
+            NOUMEN_HYPERCALL_PROCESSOR_ANY,
+            &result);
+        if (!NoumenEptTestCheck(
+                Response,
+                NT_SUCCESS(status) && result.Reply == 0,
+                NT_SUCCESS(status) ? STATUS_UNSUCCESSFUL : status,
+                result.Reply)) {
+            return FALSE;
+        }
+
+        _NoumenHookApplyOnAllProcessors();
+
+        ok = NoumenEptTestCheck(
+            Response,
+            RtlCompareMemory(
+                (const VOID *)(ULONG_PTR)target,
+                saved,
+                sizeof(saved)) == sizeof(saved),
+            STATUS_UNSUCCESSFUL,
+            0) && ok;
+        ok = NoumenEptTestCheck(
+            Response,
+            add(0x1234) == 0x1234 + 11,
+            STATUS_UNSUCCESSFUL,
+            0) && ok;
+    }
+
+    return ok;
+}
+
 NTSTATUS
 NoumenEptTestRun(
     _In_ const NOUMEN_EPT_TEST_REQUEST *Request,
@@ -702,6 +961,37 @@ NoumenEptTestRun(
             Response->Passed |= NOUMEN_EPT_TEST_DETOUR_CROSS_PAGE;
         } else {
             Response->Failed |= NOUMEN_EPT_TEST_DETOUR_CROSS_PAGE;
+        }
+    }
+
+    if ((tests & NOUMEN_EPT_TEST_RAW_HOOK) != 0) {
+        failuresBefore = Response->Failures;
+
+        NoumenEptTestRunRawHook(
+            Response,
+            page,
+            processors[0]);
+
+        if (Response->Failures == failuresBefore) {
+            Response->Passed |= NOUMEN_EPT_TEST_RAW_HOOK;
+        } else {
+            Response->Failed |= NOUMEN_EPT_TEST_RAW_HOOK;
+        }
+    }
+
+    if ((tests & NOUMEN_EPT_TEST_REAL_FUNCTION) != 0) {
+        failuresBefore = Response->Failures;
+
+        NoumenEptTestRunRealFunctions(
+            Response,
+            processors,
+            processorCount,
+            iterations);
+
+        if (Response->Failures == failuresBefore) {
+            Response->Passed |= NOUMEN_EPT_TEST_REAL_FUNCTION;
+        } else {
+            Response->Failed |= NOUMEN_EPT_TEST_REAL_FUNCTION;
         }
     }
 

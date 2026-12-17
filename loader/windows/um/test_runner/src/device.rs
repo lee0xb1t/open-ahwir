@@ -37,14 +37,46 @@ pub const EPT_TEST_VERSION: u32 = 1;
 pub const EPT_TEST_DETOUR_1PAGE: u32 = 0x01;
 pub const EPT_TEST_HIDE_1PAGE: u32 = 0x02;
 pub const EPT_TEST_DETOUR_CROSS_PAGE: u32 = 0x04;
+pub const EPT_TEST_RAW_HOOK: u32 = 0x08;
+pub const EPT_TEST_REAL_FUNCTION: u32 = 0x10;
 pub const EPT_TEST_ALL: u32 =
-    EPT_TEST_DETOUR_1PAGE | EPT_TEST_HIDE_1PAGE | EPT_TEST_DETOUR_CROSS_PAGE;
+    EPT_TEST_DETOUR_1PAGE
+        | EPT_TEST_HIDE_1PAGE
+        | EPT_TEST_DETOUR_CROSS_PAGE
+        | EPT_TEST_RAW_HOOK
+        | EPT_TEST_REAL_FUNCTION;
 pub const EPT_TEST_DEFAULT_ITERATIONS: u32 = 32;
 pub const EPT_TEST_MAX_ITERATIONS: u32 = 10_000;
 
 pub const RUNTIME_STATE_VERSION: u32 = 1;
 pub const BACKEND_VMX: u32 = 1;
 pub const BACKEND_SVM: u32 = 2;
+
+pub const VMCALL_TEST_VERSION: u32 = 1;
+pub const VMCALL_TEST_LOGS: u32 = 0x0001;
+pub const VMCALL_TEST_EXTRA_DATA: u32 = 0x0002;
+pub const VMCALL_TEST_SYSTEM_CR3: u32 = 0x0004;
+pub const VMCALL_TEST_READ_SELF: u32 = 0x0008;
+pub const VMCALL_TEST_MEM_QUERY: u32 = 0x0010;
+pub const VMCALL_TEST_MEM_MAP: u32 = 0x0020;
+pub const VMCALL_TEST_MEM_STATS: u32 = 0x0040;
+pub const VMCALL_TEST_MEM_BATCH: u32 = 0x0080;
+pub const VMCALL_TEST_MEM_SCAN: u32 = 0x0100;
+pub const VMCALL_TEST_SET_PHYS_RANGE: u32 = 0x0200;
+pub const VMCALL_TEST_WIN_OFFSETS: u32 = 0x0400;
+pub const VMCALL_TEST_UNSUPPORTED: u32 = 0x0800;
+pub const VMCALL_TEST_ALL: u32 = VMCALL_TEST_LOGS
+    | VMCALL_TEST_EXTRA_DATA
+    | VMCALL_TEST_SYSTEM_CR3
+    | VMCALL_TEST_READ_SELF
+    | VMCALL_TEST_MEM_QUERY
+    | VMCALL_TEST_MEM_MAP
+    | VMCALL_TEST_MEM_STATS
+    | VMCALL_TEST_MEM_BATCH
+    | VMCALL_TEST_MEM_SCAN
+    | VMCALL_TEST_SET_PHYS_RANGE
+    | VMCALL_TEST_WIN_OFFSETS
+    | VMCALL_TEST_UNSUPPORTED;
 
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +93,7 @@ pub enum Command {
     EptTest = 16,
     HideSelf = 17,
     RuntimeState = 18,
+    VmcallTest = 19,
 }
 
 impl Command {
@@ -82,6 +115,7 @@ impl Command {
             Self::EptTest => "EptTest",
             Self::HideSelf => "HideSelf",
             Self::RuntimeState => "RuntimeState",
+            Self::VmcallTest => "VmcallTest",
         }
     }
 }
@@ -252,6 +286,30 @@ pub struct RuntimeState {
     pub reserved: [u64; 8],
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VmcallTestRequest {
+    pub version: u32,
+    pub tests: u32,
+    pub processor: u32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VmcallTestResponse {
+    pub version: u32,
+    pub tests: u32,
+    pub passed: u32,
+    pub failed: u32,
+    pub status: i32,
+    pub checks: u32,
+    pub failures: u32,
+    pub backend: u32,
+    pub last_reply: u64,
+    pub last_value: u64,
+}
+
 impl RuntimeState {
     pub const fn backend_name(&self) -> &'static str {
         match self.backend {
@@ -291,6 +349,8 @@ const _: () = assert!(std::mem::size_of::<HideSelfRequest>() == 8);
 const _: () = assert!(std::mem::size_of::<HideSelfResponse>() == 16);
 const _: () = assert!(std::mem::size_of::<RuntimeStateRequest>() == 8);
 const _: () = assert!(std::mem::size_of::<RuntimeState>() == 128);
+const _: () = assert!(std::mem::size_of::<VmcallTestRequest>() == 16);
+const _: () = assert!(std::mem::size_of::<VmcallTestResponse>() == 48);
 const _: () = assert!(std::mem::size_of::<PathRequest>() == 528);
 
 pub struct Device {
@@ -434,6 +494,21 @@ impl Device {
             Command::RuntimeState,
             as_bytes(&request),
             std::mem::size_of::<RuntimeState>(),
+        )?;
+        read_struct(&payload)
+    }
+
+    pub fn vmcall_test(&self, tests: u32, processor: u32) -> Result<VmcallTestResponse, Error> {
+        let request = VmcallTestRequest {
+            version: VMCALL_TEST_VERSION,
+            tests,
+            processor,
+            reserved: 0,
+        };
+        let payload = self.execute(
+            Command::VmcallTest,
+            as_bytes(&request),
+            std::mem::size_of::<VmcallTestResponse>(),
         )?;
         read_struct(&payload)
     }

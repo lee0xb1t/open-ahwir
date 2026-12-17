@@ -1,5 +1,129 @@
 #include "hypercall.h"
 
+VOID
+NoumenHypercallFlushLogs(
+    _In_ UINT64 Key,
+    _In_ PVOID Buffer,
+    _In_ UINT64 Capacity,
+    _Out_ PNOUMEN_VMCALL_RESULT Result
+    )
+{
+    noumen_vmcall_result(
+        Key,
+        NOUMEN_HYPERCALL_FLUSH_LOGS,
+        (UINT64)(ULONG_PTR)Buffer,
+        Capacity,
+        Result);
+}
+
+VOID
+NoumenHypercallLoggerInfo(
+    _In_ UINT64 Key,
+    _Out_ PNOUMEN_VMCALL_RESULT Result
+    )
+{
+    noumen_vmcall_result(Key, NOUMEN_HYPERCALL_LOGGER_INFO, 0, 0, Result);
+}
+
+VOID
+NoumenHypercallReadSelf(
+    _In_ UINT64 Key,
+    _In_ UINT64 PageIndex,
+    _In_ PVOID Buffer,
+    _Out_ PNOUMEN_VMCALL_RESULT Result
+    )
+{
+    noumen_vmcall_result(
+        Key,
+        NOUMEN_HYPERCALL_READ_SELF,
+        PageIndex,
+        (UINT64)(ULONG_PTR)Buffer,
+        Result);
+}
+
+VOID
+NoumenHypercallReadSelfEpt(
+    _In_ UINT64 Key,
+    _In_ UINT64 PageIndex,
+    _In_ PVOID Buffer,
+    _Out_ PNOUMEN_VMCALL_RESULT Result
+    )
+{
+    noumen_vmcall_result(
+        Key,
+        NOUMEN_HYPERCALL_READ_SELF_EPT,
+        PageIndex,
+        (UINT64)(ULONG_PTR)Buffer,
+        Result);
+}
+
+VOID
+NoumenHypercallMemQuery(
+    _In_ UINT64 Key,
+    _Out_ PNOUMEN_VMCALL_RESULT Result
+    )
+{
+    noumen_vmcall_result(Key, NOUMEN_HYPERCALL_MEM_QUERY, 0, 0, Result);
+}
+
+UINT64
+NoumenHypercallMemBatch(
+    _In_ UINT64 Key,
+    _In_ UINT64 Ring,
+    _In_ UINT64 RingSize,
+    _In_ UINT64 DryRun
+    )
+{
+    return noumen_vmcall3(
+        Key,
+        NOUMEN_HYPERCALL_MEM_BATCH,
+        Ring,
+        RingSize,
+        DryRun);
+}
+
+UINT64
+NoumenHypercallMemScan(
+    _In_ UINT64 Key,
+    _In_ UINT64 Request,
+    _In_ UINT64 RequestSize
+    )
+{
+    return noumen_vmcall(Key, NOUMEN_HYPERCALL_MEM_SCAN, Request, RequestSize);
+}
+
+VOID
+NoumenHypercallMemMap(
+    _In_ UINT64 Key,
+    _In_ PVOID Buffer,
+    _In_ UINT64 Capacity,
+    _Out_ PNOUMEN_VMCALL_RESULT Result
+    )
+{
+    noumen_vmcall_result(
+        Key,
+        NOUMEN_HYPERCALL_MEM_MAP,
+        (UINT64)(ULONG_PTR)Buffer,
+        Capacity,
+        Result);
+}
+
+VOID
+NoumenHypercallMemStats(
+    _In_ UINT64 Key,
+    _In_ PVOID Buffer,
+    _In_ UINT64 Capacity,
+    _Out_ PNOUMEN_VMCALL_RESULT Result
+    )
+{
+    noumen_vmcall_result(
+        Key,
+        NOUMEN_HYPERCALL_MEM_STATS,
+        (UINT64)(ULONG_PTR)Buffer,
+        Capacity,
+        Result);
+}
+
 UINT64
 NoumenHypercallPing(
     _In_ UINT64 Key,
@@ -187,4 +311,18 @@ NoumenHypercallSetExtraData(
     )
 {
     return noumen_vmcall(Key, NOUMEN_HYPERCALL_SET_EXTRA_DATA, Value, 0);
+}
+
+UINT64
+NoumenHypercallSetWinOffsets(
+    _In_ UINT64 Key,
+    _In_ PVOID Offsets,
+    _In_ UINT64 Size
+    )
+{
+    return noumen_vmcall(
+        Key,
+        NOUMEN_HYPERCALL_SET_WIN_OFFSETS,
+        (UINT64)(ULONG_PTR)Offsets,
+        Size);
 }

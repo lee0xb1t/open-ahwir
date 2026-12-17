@@ -82,6 +82,18 @@ NoumenHypervisorHypercallPing(
     _Out_opt_ PULONG ActualProcessor
     );
 
+NTSTATUS
+NoumenHypervisorBeginHypercall(
+    _In_ ULONG Processor,
+    _Out_ PKAFFINITY PreviousAffinity,
+    _Out_ PULONG SelectedProcessor
+    );
+
+VOID
+NoumenHypervisorEndHypercall(
+    _In_ KAFFINITY PreviousAffinity
+    );
+
 // Run HideSelf on a virtualized processor and return the raw reply (hidden
 // page count, or UINT32_MAX for failure).
 NTSTATUS

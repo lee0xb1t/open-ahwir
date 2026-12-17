@@ -80,7 +80,11 @@ typedef enum _NOUMEN_COMMAND
     // 通过 VMCALL 0x2A 获取当前 vCPU 的运行时状态快照。
     //
     NoumenCommandRuntimeState = 18,
-    NoumenCommandMax = 19
+    //
+    // 驱动侧 VMCALL 自检：诊断、日志、内存服务与副作用。
+    //
+    NoumenCommandVmcallTest = 19,
+    NoumenCommandMax = 20
 } NOUMEN_COMMAND;
 
 #pragma pack(push, 8)
@@ -163,9 +167,13 @@ typedef struct _NOUMEN_EPT_HOOK_RESPONSE
 #define NOUMEN_EPT_TEST_DETOUR_1PAGE       0x01UL
 #define NOUMEN_EPT_TEST_HIDE_1PAGE         0x02UL
 #define NOUMEN_EPT_TEST_DETOUR_CROSS_PAGE  0x04UL
+#define NOUMEN_EPT_TEST_RAW_HOOK           0x08UL
+#define NOUMEN_EPT_TEST_REAL_FUNCTION      0x10UL
 #define NOUMEN_EPT_TEST_ALL                (NOUMEN_EPT_TEST_DETOUR_1PAGE | \
                                              NOUMEN_EPT_TEST_HIDE_1PAGE | \
-                                             NOUMEN_EPT_TEST_DETOUR_CROSS_PAGE)
+                                             NOUMEN_EPT_TEST_DETOUR_CROSS_PAGE | \
+                                             NOUMEN_EPT_TEST_RAW_HOOK | \
+                                             NOUMEN_EPT_TEST_REAL_FUNCTION)
 #define NOUMEN_EPT_TEST_DEFAULT_ITERATIONS  32UL
 #define NOUMEN_EPT_TEST_MAX_ITERATIONS      10000UL
 
@@ -240,6 +248,57 @@ typedef struct _NOUMEN_RUNTIME_STATE
     ULONG VmmMode;
     UINT64 Reserved[8];
 } NOUMEN_RUNTIME_STATE, *PNOUMEN_RUNTIME_STATE;
+
+//
+// 驱动侧 VMCALL 自检。native-bp 等待类命令（13..19/21）暂不纳入。
+//
+#define NOUMEN_VMCALL_TEST_VERSION          1UL
+#define NOUMEN_VMCALL_TEST_LOGS             0x0001UL
+#define NOUMEN_VMCALL_TEST_EXTRA_DATA       0x0002UL
+#define NOUMEN_VMCALL_TEST_SYSTEM_CR3       0x0004UL
+#define NOUMEN_VMCALL_TEST_READ_SELF        0x0008UL
+#define NOUMEN_VMCALL_TEST_MEM_QUERY        0x0010UL
+#define NOUMEN_VMCALL_TEST_MEM_MAP          0x0020UL
+#define NOUMEN_VMCALL_TEST_MEM_STATS        0x0040UL
+#define NOUMEN_VMCALL_TEST_MEM_BATCH        0x0080UL
+#define NOUMEN_VMCALL_TEST_MEM_SCAN         0x0100UL
+#define NOUMEN_VMCALL_TEST_SET_PHYS_RANGE   0x0200UL
+#define NOUMEN_VMCALL_TEST_WIN_OFFSETS      0x0400UL
+#define NOUMEN_VMCALL_TEST_UNSUPPORTED      0x0800UL
+#define NOUMEN_VMCALL_TEST_ALL              (NOUMEN_VMCALL_TEST_LOGS | \
+                                             NOUMEN_VMCALL_TEST_EXTRA_DATA | \
+                                             NOUMEN_VMCALL_TEST_SYSTEM_CR3 | \
+                                             NOUMEN_VMCALL_TEST_READ_SELF | \
+                                             NOUMEN_VMCALL_TEST_MEM_QUERY | \
+                                             NOUMEN_VMCALL_TEST_MEM_MAP | \
+                                             NOUMEN_VMCALL_TEST_MEM_STATS | \
+                                             NOUMEN_VMCALL_TEST_MEM_BATCH | \
+                                             NOUMEN_VMCALL_TEST_MEM_SCAN | \
+                                             NOUMEN_VMCALL_TEST_SET_PHYS_RANGE | \
+                                             NOUMEN_VMCALL_TEST_WIN_OFFSETS | \
+                                             NOUMEN_VMCALL_TEST_UNSUPPORTED)
+
+typedef struct _NOUMEN_VMCALL_TEST_REQUEST
+{
+    ULONG Version;
+    ULONG Tests;
+    ULONG Processor;
+    ULONG Reserved;
+} NOUMEN_VMCALL_TEST_REQUEST, *PNOUMEN_VMCALL_TEST_REQUEST;
+
+typedef struct _NOUMEN_VMCALL_TEST_RESPONSE
+{
+    ULONG Version;
+    ULONG Tests;
+    ULONG Passed;
+    ULONG Failed;
+    NTSTATUS Status;
+    ULONG Checks;
+    ULONG Failures;
+    ULONG Backend;
+    UINT64 LastReply;
+    UINT64 LastValue;
+} NOUMEN_VMCALL_TEST_RESPONSE, *PNOUMEN_VMCALL_TEST_RESPONSE;
 
 typedef struct _NOUMEN_READ_KERNEL_IMAGE
 {

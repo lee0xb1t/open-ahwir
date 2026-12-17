@@ -336,6 +336,16 @@ NoumenHandleRuntimeState(
     _Out_ PULONG Written
     );
 
+static
+NTSTATUS
+NoumenHandleVmcallTest(
+    _In_reads_bytes_(InputLength) const VOID *Input,
+    _In_ ULONG InputLength,
+    _Out_writes_bytes_(OutputLength) VOID *Output,
+    _In_ ULONG OutputLength,
+    _Out_ PULONG Written
+    );
+
 static const NOUMEN_COMMAND_HANDLER g_CommandHandlers[NoumenCommandMax] = {
     [NoumenCommandPing] = NoumenHandlePing,
     [NoumenCommandGetInfo] = NoumenHandleGetInfo,
@@ -355,7 +365,8 @@ static const NOUMEN_COMMAND_HANDLER g_CommandHandlers[NoumenCommandMax] = {
     [NoumenCommandSetWinOffsets] = NoumenHandleSetWinOffsets,
     [NoumenCommandEptTest] = NoumenHandleEptTest,
     [NoumenCommandHideSelf] = NoumenHandleHideSelf,
-    [NoumenCommandRuntimeState] = NoumenHandleRuntimeState
+    [NoumenCommandRuntimeState] = NoumenHandleRuntimeState,
+    [NoumenCommandVmcallTest] = NoumenHandleVmcallTest
 };
 
 NTSTATUS
@@ -533,6 +544,43 @@ NoumenHandleRuntimeState(
     }
 
     *Written = sizeof(NOUMEN_RUNTIME_STATE);
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+NoumenHandleVmcallTest(
+    _In_reads_bytes_(InputLength) const VOID *Input,
+    _In_ ULONG InputLength,
+    _Out_writes_bytes_(OutputLength) VOID *Output,
+    _In_ ULONG OutputLength,
+    _Out_ PULONG Written
+    )
+{
+    const NOUMEN_VMCALL_TEST_REQUEST *request;
+    PNOUMEN_VMCALL_TEST_RESPONSE response;
+    NTSTATUS status;
+
+    *Written = 0;
+
+    if (InputLength < sizeof(NOUMEN_VMCALL_TEST_REQUEST)) {
+        return STATUS_INFO_LENGTH_MISMATCH;
+    }
+
+    if (OutputLength < sizeof(NOUMEN_VMCALL_TEST_RESPONSE)) {
+        return STATUS_BUFFER_TOO_SMALL;
+    }
+
+    request = (const NOUMEN_VMCALL_TEST_REQUEST *)Input;
+    response = (PNOUMEN_VMCALL_TEST_RESPONSE)Output;
+    RtlZeroMemory(response, sizeof(*response));
+
+    status = NoumenVmcallTestRun(request, response);
+    if (!NT_SUCCESS(status)) {
+        return status;
+    }
+
+    *Written = sizeof(*response);
     return STATUS_SUCCESS;
 }
 

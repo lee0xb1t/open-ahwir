@@ -32,6 +32,9 @@
     <ClCompile Include="ept_test.c">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="vmcall_test.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="function_hook.c">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -47,6 +50,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="ept_test.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="vmcall_test.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="function_hook.h">

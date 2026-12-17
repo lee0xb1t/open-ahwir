@@ -32,7 +32,7 @@ Options:
   Enter `1`–`5` for one case, comma-separated numbers/IDs for several, `a`
   for all, or `q` to quit.
 - `--all` — run all cases without a menu (for automation).
-- `--test <id>` / `--tests <ids>` — select cases; IDs are `r01`–`r05`.
+- `--test <id>` / `--tests <ids>` — select cases; IDs are `r01`–`r06`.
 - `--single-core` — start the hypervisor in single-core mode.
 - `--attach` — require an already running hypervisor; do not start or stop it.
 - `--driver <path>` — driver `.sys` path (default: `noumen_loader.sys` next to
@@ -78,11 +78,20 @@ start from a clean driver.
 
 - `r01` — start, hypercall ping, and stop lifecycle.
 - `r02` — driver EPT hook self-test (Intel VMX/EPT only; skipped on AMD).
+  Covers single-page detour/hide, cross-page detour, and raw
+  `HOOK_REMOVE_PAGE`/`HOOK_RETIRED` side effects, plus Hide on real compiled
+  driver functions in a separate executable section.
 - `r03` — repeated `HypercallPing` and KernelArgs/Info ABI consistency.
 - `r04` — per-CPU `HypercallPing` (sequential, not a race test).
 - `r05` — `HideSelf`: captures `RuntimeState` before/after, checks page-pool
   usage and free headroom, verifies hidden page count, and reads the whole
   hypervisor image from the guest view (must be all zero).
+- `r06` — VMCALL ABI/behavior sweep: `FLUSH_LOGS`, `LOGGER_INFO`,
+  `GET/SET_EXTRA_DATA`, `GET/SET_SYSTEM_CR3`, `READ_SELF`/`READ_SELF_EPT`,
+  `MEM_QUERY`/`MEM_MAP`/`MEM_STATS`/`MEM_BATCH`/`MEM_SCAN`,
+  `SET_PHYS_MEMORY_RANGE`, `SET_WIN_OFFSETS`, and removed/SVM-only command
+  status responses. Native user-breakpoint commands are intentionally not
+  covered yet.
 
 ## Runtime state
 

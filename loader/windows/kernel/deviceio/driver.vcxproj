@@ -23,6 +23,7 @@
     <ClCompile Include="command.c" />
     <ClCompile Include="driver.c" />
     <ClCompile Include="ept_test.c" />
+    <ClCompile Include="vmcall_test.c" />
     <ClCompile Include="function_hook.c" />
     <ClCompile Include="serial.c" />
   </ItemGroup>
@@ -30,6 +31,7 @@
     <ClInclude Include="comm.h" />
     <ClInclude Include="driver.h" />
     <ClInclude Include="ept_test.h" />
+    <ClInclude Include="vmcall_test.h" />
     <ClInclude Include="function_hook.h" />
     <ClInclude Include="serial.h" />
   </ItemGroup>

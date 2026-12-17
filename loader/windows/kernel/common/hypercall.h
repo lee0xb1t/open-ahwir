@@ -3,6 +3,8 @@
 #include <ntddk.h>
 
 #define NOUMEN_HYPERCALL_KEY          0x10F2CULL
+#define NOUMEN_HYPERCALL_FLUSH_LOGS    1ULL
+#define NOUMEN_HYPERCALL_LOGGER_INFO   2ULL
 #define NOUMEN_HYPERCALL_PING         3ULL
 #define NOUMEN_HYPERCALL_STOP         4ULL
 #define NOUMEN_HYPERCALL_HOOK_INSTALL 5ULL
@@ -19,6 +21,14 @@
 #define NOUMEN_HYPERCALL_GET_EXTRA_DATA        0x28ULL
 #define NOUMEN_HYPERCALL_SET_EXTRA_DATA        0x29ULL
 #define NOUMEN_HYPERCALL_GET_RUNTIME_STATE     0x2AULL
+#define NOUMEN_HYPERCALL_READ_SELF             10ULL
+#define NOUMEN_HYPERCALL_READ_SELF_EPT         11ULL
+#define NOUMEN_HYPERCALL_MEM_QUERY             0x20ULL
+#define NOUMEN_HYPERCALL_MEM_BATCH             0x21ULL
+#define NOUMEN_HYPERCALL_MEM_SCAN              0x22ULL
+#define NOUMEN_HYPERCALL_MEM_MAP               0x23ULL
+#define NOUMEN_HYPERCALL_MEM_STATS             0x24ULL
+#define NOUMEN_HYPERCALL_SET_WIN_OFFSETS       0x203ULL
 
 //
 // SVM-only (NPT) debug methods; ids deliberately distinct from the VMX hook
@@ -79,10 +89,99 @@ noumen_vmcall4(
     _In_ UINT64 Argument3
     );
 
+typedef struct _NOUMEN_VMCALL_RESULT
+{
+    UINT64 Rax;
+    UINT64 Rdx;
+    UINT64 R8;
+    UINT64 R9;
+} NOUMEN_VMCALL_RESULT, *PNOUMEN_VMCALL_RESULT;
+
+//
+// 捕获 hypercall 返回后的 RAX/RDX/R8/R9；常用命令（MemQuery、MemMap、
+// MemStats、LoggerInfo）通过多寄存器返回结果，普通 noumen_vmcall 只能拿到
+// RAX，测试和诊断需要完整结果。
+//
+VOID
+noumen_vmcall_result(
+    _In_ UINT64 Key,
+    _In_ UINT64 Function,
+    _In_ UINT64 Argument0,
+    _In_ UINT64 Argument1,
+    _Out_ PNOUMEN_VMCALL_RESULT Result
+    );
+
 UINT64
 NoumenHypercallPing(
     _In_ UINT64 Key,
     _In_ UINT64 Nonce
+    );
+
+VOID
+NoumenHypercallFlushLogs(
+    _In_ UINT64 Key,
+    _In_ PVOID Buffer,
+    _In_ UINT64 Capacity,
+    _Out_ PNOUMEN_VMCALL_RESULT Result
+    );
+
+VOID
+NoumenHypercallLoggerInfo(
+    _In_ UINT64 Key,
+    _Out_ PNOUMEN_VMCALL_RESULT Result
+    );
+
+VOID
+NoumenHypercallReadSelf(
+    _In_ UINT64 Key,
+    _In_ UINT64 PageIndex,
+    _In_ PVOID Buffer,
+    _Out_ PNOUMEN_VMCALL_RESULT Result
+    );
+
+VOID
+NoumenHypercallReadSelfEpt(
+    _In_ UINT64 Key,
+    _In_ UINT64 PageIndex,
+    _In_ PVOID Buffer,
+    _Out_ PNOUMEN_VMCALL_RESULT Result
+    );
+
+VOID
+NoumenHypercallMemQuery(
+    _In_ UINT64 Key,
+    _Out_ PNOUMEN_VMCALL_RESULT Result
+    );
+
+UINT64
+NoumenHypercallMemBatch(
+    _In_ UINT64 Key,
+    _In_ UINT64 Ring,
+    _In_ UINT64 RingSize,
+    _In_ UINT64 DryRun
+    );
+
+UINT64
+NoumenHypercallMemScan(
+    _In_ UINT64 Key,
+    _In_ UINT64 Request,
+    _In_ UINT64 RequestSize
+    );
+
+VOID
+NoumenHypercallMemMap(
+    _In_ UINT64 Key,
+    _In_ PVOID Buffer,
+    _In_ UINT64 Capacity,
+    _Out_ PNOUMEN_VMCALL_RESULT Result
+    );
+
+VOID
+NoumenHypercallMemStats(
+    _In_ UINT64 Key,
+    _In_ PVOID Buffer,
+    _In_ UINT64 Capacity,
+    _Out_ PNOUMEN_VMCALL_RESULT Result
     );
 
 UINT64
@@ -212,4 +311,11 @@ UINT64
 NoumenHypercallSetExtraData(
     _In_ UINT64 Key,
     _In_ UINT64 Value
+    );
+
+UINT64
+NoumenHypercallSetWinOffsets(
+    _In_ UINT64 Key,
+    _In_ PVOID Offsets,
+    _In_ UINT64 Size
     );
