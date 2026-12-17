@@ -456,38 +456,10 @@ NoumenElfLoadFromMemory(
     // 镜像按页对齐，PFN 表中的 page index 才能直接对应 ImageBase + i*PAGE；
     // 同时避免隐藏整页时连带同一页上的 pool 头。
     //
-    //
-    // HideSelf splits EPT/NPT leaves for every distinct physical 2 MiB frame
-    // touched by the image. A nonpaged-pool allocation of this size is not
-    // physically contiguous, so hiding its ~8k scattered pages costs one page
-    // table per touched 2 MiB frame per vCPU and exhausts the page pool.
-    // Prefer a physically contiguous image; fall back for fragmented hosts.
-    //
-    {
-        PHYSICAL_ADDRESS lowest;
-        PHYSICAL_ADDRESS highest;
-        PHYSICAL_ADDRESS boundary;
-
-        lowest.QuadPart = 0;
-        highest.QuadPart = MAXLONGLONG;
-        boundary.QuadPart = 0;
-
-        raw = MmAllocateContiguousMemorySpecifyCache(
-            (SIZE_T)(totalSize + PAGE_SIZE),
-            lowest,
-            highest,
-            boundary,
-            MmCached);
-
-        if (raw != NULL) {
-            Image->ImageRawContiguous = TRUE;
-        } else {
-            raw = ExAllocatePoolWithTag(
-                NonPagedPool,
-                (SIZE_T)(totalSize + PAGE_SIZE),
-                NOUMEN_POOL_TAG);
-        }
-    }
+    raw = ExAllocatePoolWithTag(
+        NonPagedPool,
+        (SIZE_T)(totalSize + PAGE_SIZE),
+        NOUMEN_POOL_TAG);
 
     if (raw == NULL) {
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -662,11 +634,7 @@ NoumenElfFree(
     }
 
     if (Image->ImageRaw != NULL) {
-        if (Image->ImageRawContiguous) {
-            MmFreeContiguousMemory(Image->ImageRaw);
-        } else {
-            ExFreePoolWithTag(Image->ImageRaw, NOUMEN_POOL_TAG);
-        }
+        ExFreePoolWithTag(Image->ImageRaw, NOUMEN_POOL_TAG);
     } else if (Image->ImageBase != NULL) {
         ExFreePoolWithTag(Image->ImageBase, NOUMEN_POOL_TAG);
     }

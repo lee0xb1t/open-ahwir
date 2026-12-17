@@ -31,10 +31,13 @@ pub const PAGE_SHIFT: usize = 12;
 ///   --------------------------------------
 ///   peak                            =  5110  (20 MiB)
 ///
-/// 8192 pages (32 MiB) leaves ~12 MiB of headroom. NPT (SVM) 覆盖
-/// `min(MAXPHYADDR, 64 GiB)`，每 vCPU 约 66 页。
+/// HideSelf splits EPT/NPT leaves for every distinct physical 2 MiB frame
+/// touched by the image. On an 8 GiB guest that can be up to 4096 frames per
+/// vCPU; with 4 vCPUs and the other per-vCPU tables, 8192 pages is exhausted
+/// before the last CPU can be hidden. 32768 pages (128 MiB) leaves room for
+/// the hide pass while keeping the image below NOUMEN_ELF_MAX_IMAGE_SIZE.
 #[cfg(any(feature = "vmx-ept", feature = "svm-npt"))]
-pub const POOL_PAGES: usize = 8192;
+pub const POOL_PAGES: usize = 32768;
 #[cfg(not(any(feature = "vmx-ept", feature = "svm-npt")))]
 pub const POOL_PAGES: usize = 2048;
 
