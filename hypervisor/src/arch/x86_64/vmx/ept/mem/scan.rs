@@ -278,10 +278,28 @@ pub fn scan(req: &mut MemScanRequest, out_cr3: u64) {
             }
 
             if status != MemError::Ok || done {
+                advance_scanned_chunk(
+                    &mut cursor,
+                    &mut scanned,
+                    &buffer[..chunk],
+                    pattern_len,
+                    &mut prev_tail,
+                    &mut prev_tail_len,
+                    &mut prev_end,
+                );
                 break;
             }
 
             if matches >= req.max_matches || matches as u32 >= req.out_cap {
+                advance_scanned_chunk(
+                    &mut cursor,
+                    &mut scanned,
+                    &buffer[..chunk],
+                    pattern_len,
+                    &mut prev_tail,
+                    &mut prev_tail_len,
+                    &mut prev_end,
+                );
                 break;
             }
         }
@@ -317,22 +335,42 @@ pub fn scan(req: &mut MemScanRequest, out_cr3: u64) {
             }
 
             if status != MemError::Ok || done {
+                advance_scanned_chunk(
+                    &mut cursor,
+                    &mut scanned,
+                    &buffer[..chunk],
+                    pattern_len,
+                    &mut prev_tail,
+                    &mut prev_tail_len,
+                    &mut prev_end,
+                );
                 break;
             }
 
             if matches >= req.max_matches || matches as u32 >= req.out_cap {
+                advance_scanned_chunk(
+                    &mut cursor,
+                    &mut scanned,
+                    &buffer[..chunk],
+                    pattern_len,
+                    &mut prev_tail,
+                    &mut prev_tail_len,
+                    &mut prev_end,
+                );
                 break;
             }
         }
 
         // 3) 保存尾部，前进。
-        let keep = (pattern_len - 1).min(chunk);
-        prev_tail[..keep].copy_from_slice(&buffer[chunk - keep..chunk]);
-        prev_tail_len = keep;
-        prev_end = cursor + chunk as u64;
-
-        cursor += chunk as u64;
-        scanned += chunk;
+        advance_scanned_chunk(
+            &mut cursor,
+            &mut scanned,
+            &buffer[..chunk],
+            pattern_len,
+            &mut prev_tail,
+            &mut prev_tail_len,
+            &mut prev_end,
+        );
 
         if cursor >= req.end {
             done = true;
@@ -350,6 +388,26 @@ pub fn scan(req: &mut MemScanRequest, out_cr3: u64) {
     req.done = done as u8;
     req.status = status.as_u16();
     req.tsc = unsafe { x86::time::rdtsc() }.wrapping_sub(start_tsc);
+}
+
+/// Account a chunk that was actually read but stops early (match limit /
+/// STOP_AFTER_FIRST / error). Keep the cross-chunk tail and advance the cursor
+/// and scanned count so callers do not see scanned == 0 after a first match.
+fn advance_scanned_chunk(
+    cursor: &mut u64,
+    scanned: &mut usize,
+    chunk: &[u8],
+    pattern_len: usize,
+    prev_tail: &mut [u8; MAX_PATTERN],
+    prev_tail_len: &mut usize,
+    prev_end: &mut u64,
+) {
+    let keep = (pattern_len - 1).min(chunk.len());
+    prev_tail[..keep].copy_from_slice(&chunk[chunk.len() - keep..]);
+    *prev_tail_len = keep;
+    *prev_end = *cursor + chunk.len() as u64;
+    *cursor += chunk.len() as u64;
+    *scanned += chunk.len();
 }
 
 /// 匹配地址是否满足“对齐 + 在范围内”的要求。
