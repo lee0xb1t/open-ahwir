@@ -7,3 +7,4 @@ __pycache__/
 dumps
 dmp/
 test_mcp_server.log
+plan/
