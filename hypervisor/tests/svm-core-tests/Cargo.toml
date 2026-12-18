@@ -7,7 +7,7 @@ publish = false
 # Host-side tests for the pure SVM logic (VMCB layout, clean bits, MSRPM,
 # exit decoding). The hypervisor crate targets x86_64-unknown-none and cannot
 # use `cargo test`, so this crate includes the modules by path and runs on the
-# host. See DOCS.md §15.
+# host. See ../../../docs/testing.md §15.
 
 [dependencies]
 bitfield = "0.19.4"

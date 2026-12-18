@@ -1,6 +1,6 @@
 # MCP.md
 
-noumen MCP/REST 服务的唯一说明入口。服务在 `loader/windows/um/mcp-server/`，
+ahwir MCP/REST 服务的唯一说明入口。服务在 `loader/windows/um/mcp-server/`，
 把 hypercall 包装成**具名 REST 资源**和**同名 MCP 工具**。
 
 每个操作只执行一次 CPL3 `VMCALL`/`VMMCALL`。
@@ -243,7 +243,7 @@ REST 和 MCP 共用 `operations.rs` 的同一套 handler，不存在两套行为
 .\target\kdmapper\test_mcp_server.exe --exe .\target\kdmapper\mcp-server.exe --verbose
 ```
 
-执行真实调用前需 noumen 已加载且当前 CPU 已虚拟化；否则会 `#UD` 并终止服务进程。
+执行真实调用前需 ahwir 已加载且当前 CPU 已虚拟化；否则会 `#UD` 并终止服务进程。
 
 ## 安全边界
 

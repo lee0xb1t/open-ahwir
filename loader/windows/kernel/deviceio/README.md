@@ -1,4 +1,4 @@
-# noumen loader
+# ahwir loader
 
 Windows 内核驱动。加载后只建立 `\\.\Noumen` 通信设备，不会自动启动 hypervisor。r3 调用 `StartHypervisor` 后，驱动才会读取镜像文件（默认 `C:\noumen`）并初始化各核心。
 
@@ -99,8 +99,11 @@ DeviceIoControl(hDevice,
 | 13 | SvmHook | `NOUMEN_SVM_HOOK_REQUEST` | `NOUMEN_EPT_HOOK_RESPONSE` |
 | 14 | HookNtCreateFile | `NOUMEN_NT_CREATE_FILE_REQUEST` | `NOUMEN_NT_CREATE_FILE_RESPONSE` |
 | 15 | SetWinOffsets | `NOUMEN_WIN_OFFSETS`，56 字节 | 无 |
+| 16 | EptTest | `NOUMEN_EPT_TEST_REQUEST`，16 字节 | `NOUMEN_EPT_TEST_RESPONSE`，64 字节 |
+| 17 | HideSelf | `NOUMEN_HIDE_SELF_REQUEST`，8 字节 | `NOUMEN_HIDE_SELF_RESPONSE`，16 字节 |
+| 18 | RuntimeState | `NOUMEN_RUNTIME_STATE_REQUEST`，8 字节 | `NOUMEN_RUNTIME_STATE`，128 字节 |
 
-`NoumenCommandMax` 当前为 16；9–15 的完整字段和错误码见 `command.h` 与对应 handler。
+`NoumenCommandMax` 当前为 19；9–18 的完整字段和错误码见 `command.h` 与对应 handler。
 
 ## Ping (0)
 
@@ -352,6 +355,24 @@ NoumenHypervisorLoadImageFromMemory(
 - 加载成功会清掉 `KernelArgsInitialized` 并清零 `KernelArgs`，Start 按新映像重新填充；需要自定义参数时，在加载后再调用 `SetKernelArgs`。
 - 调用 `SetImagePath` 会释放这份内存映像并切回文件模式。
 - Start 会检查 `ImageBase` 和 `EntryPoint`，无效时返回 `STATUS_INVALID_IMAGE_FORMAT`。
+
+## HideSelf (17)
+
+输入 `NOUMEN_HIDE_SELF_REQUEST`（`Processor` + `Reserved`），在当前虚拟化
+处理器上执行 `HIDE_SELF` VMCALL。输出 `NOUMEN_HIDE_SELF_RESPONSE` 的
+`Reply` 保留原始返回：隐藏页数，或 `UINT32_MAX`（VMX 失败）；SVM 失败时
+可能是 `HookError` 编号。`Processor` 的选核规则与 `HypercallPing` 相同。
+
+## RuntimeState (18)
+
+输入 `NOUMEN_RUNTIME_STATE_REQUEST`（`Processor` + `Reserved`），通过
+`GET_RUNTIME_STATE` VMCALL（编号 `0x2A`）获取当前 vCPU 的运行时状态快照，
+输出 128 字节的 `NOUMEN_RUNTIME_STATE`。结构包含后端、feature 掩码、
+CPU 数、页池 total/used/free、内核镜像页数、HideSelf 代与隐藏页数、
+hook 代与活跃数、VMM 表页数和模式。需要 Hypervisor 处于 Running。
+
+`test_runner.exe`（`um/test_runner`）使用这两条命令执行自动化的生命周期、
+EPT 自检、重复 VM exit 和 HideSelf/分页分配器测试。
 
 ## 其他
 

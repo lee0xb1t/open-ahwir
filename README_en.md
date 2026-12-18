@@ -1,8 +1,8 @@
-# Noumen
+# ahwir
 
 [中文](README.md)
 
-Noumen is a lightweight Type-1 style hypervisor for x86_64, written in Rust `no_std`. It supports both Intel VMX/EPT and AMD SVM/NPT.
+ahwir is a lightweight Type-1 style hypervisor for x86_64, written in Rust `no_std`. It supports both Intel VMX/EPT and AMD SVM/NPT.
 
 The loader in this repository is a Windows kernel driver. It allocates nonpaged memory, builds `KernelArgs`, and calls the entry point; the hypervisor core only depends on the x86_64 virtualization extensions and handles CPU virtualization, EPT/NPT, hooks, logging, and memory primitives.
 
@@ -10,7 +10,7 @@ The loader in this repository is a Windows kernel driver. It allocates nonpaged 
 
 ## Before use
 
-Noumen needs exclusive VT-x/AMD-V. Disable VBS, Memory Integrity (HVCI), Hyper-V,
+ahwir needs exclusive VT-x/AMD-V. Disable VBS, Memory Integrity (HVCI), Hyper-V,
 WSL2, Windows Sandbox and similar virtualization features; enable nested
 virtualization when running inside a VM. Disable Memory Integrity in Windows
 Security, turn off those features, then reboot and confirm VBS is off with
@@ -147,7 +147,7 @@ Command families:
 
 ## Documentation
 
-- [DOCS.md](DOCS.md): architecture, ABI, implementation details, and pitfalls;
+- [docs/README.md](docs/README.md): architecture, ABI, implementation details, and pitfalls;
 - [loader/windows/kernel/common/README.md](loader/windows/kernel/common/README.md): shared kernel static library for both loaders;
 - [loader/windows/kernel/deviceio/README.md](loader/windows/kernel/deviceio/README.md): deviceio IOCTL/command ABI;
 - [MCP.md](MCP.md): full MCP/REST hypercall service documentation;
@@ -156,7 +156,7 @@ Command families:
 ## Known limitations
 
 - Host tests do not cover hardware virtualization paths;
-- Raw VMX CPUID passthrough exposes the host VMX/hypervisor bits; noumen still rejects `CR4.VMXE`/`VMXON`;
+- Raw VMX CPUID passthrough exposes the host VMX/hypervisor bits; ahwir still rejects `CR4.VMXE`/`VMXON`;
 - NPT has no execute-only support; NPT hooks rely on time-sliced views and are less stealthy than EPT;
 - In single-core mode, only the virtualized CPU can execute hypercalls.
 

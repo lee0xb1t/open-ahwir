@@ -1,6 +1,5 @@
 use core::ops::Index;
 use core::ops::IndexMut;
-use core::usize;
 
 use x86_64::structures::paging::{PageTable, PageTableFlags};
 

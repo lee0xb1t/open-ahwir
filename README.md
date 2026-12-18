@@ -1,8 +1,8 @@
-# Noumen
+# ahwir
 
 [English](README_en.md)
 
-noumen 是一个 x86_64 上的轻量 Type-1 风格 hypervisor，使用 Rust `no_std` 编写，同时支持 Intel VMX/EPT 和 AMD SVM/NPT。
+ahwir 是一个 x86_64 上的轻量 Type-1 风格 hypervisor，使用 Rust `no_std` 编写，同时支持 Intel VMX/EPT 和 AMD SVM/NPT。
 
 仓库中的 loader 是 Windows 内核驱动：驱动负责分配 nonpaged 内存、构造 `KernelArgs` 并调用入口；hypervisor 核心只依赖 x86_64 虚拟化扩展，负责 CPU 虚拟化、EPT/NPT、hook、日志和内存原语。
 
@@ -10,7 +10,7 @@ noumen 是一个 x86_64 上的轻量 Type-1 风格 hypervisor，使用 Rust `no_
 
 ## 使用前注意
 
-noumen 需要独占 VT-x/AMD-V。使用前关闭 VBS、内存完整性（HVCI）、Hyper-V、WSL2、
+ahwir 需要独占 VT-x/AMD-V。使用前关闭 VBS、内存完整性（HVCI）、Hyper-V、WSL2、
 Windows Sandbox 等虚拟化功能；虚拟机内运行还需开启嵌套虚拟化。在“Windows 安全中心
 → 设备安全性 → 内核隔离”关闭内存完整性，并关闭上述虚拟化功能后重启；重启后用
 `msinfo32` 确认 VBS 未启用。
@@ -145,7 +145,7 @@ RAX = 返回值
 
 ## 文档
 
-- [DOCS.md](DOCS.md)：架构、ABI、全部实现细节和坑；
+- [docs/README.md](docs/README.md)：架构、ABI、全部实现细节和坑；
 - [loader/windows/kernel/common/README.md](loader/windows/kernel/common/README.md)：两个驱动的共享内核静态库；
 - [loader/windows/kernel/deviceio/README.md](loader/windows/kernel/deviceio/README.md)：deviceio IOCTL/命令 ABI；
 - [MCP.md](MCP.md)：MCP/REST hypercall 服务的完整说明；
@@ -154,7 +154,7 @@ RAX = 返回值
 ## 已知限制
 
 - 宿主测试不覆盖硬件虚拟化路径；
-- VMX CPUID 全量裸透传会暴露宿主 VMX/hypervisor 位；noumen 仍拒绝 `CR4.VMXE`/`VMXON`；
+- VMX CPUID 全量裸透传会暴露宿主 VMX/hypervisor 位；ahwir 仍拒绝 `CR4.VMXE`/`VMXON`；
 - NPT 没有 execute-only，NPT hook 依赖时间片视图切换，隐蔽性弱于 EPT；
 - 单核模式下只有被虚拟化的 CPU 能执行 hypercall。
 
